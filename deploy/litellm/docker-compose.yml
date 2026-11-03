@@ -1,6 +1,9 @@
 services:
   litellm:
-    image: ghcr.io/berriai/litellm:main-latest
+    # 固定版本：main-latest 一旦上游有破坏性变更，重启即事故。
+    # 升级流程：预发验证 → 改这一行 → docker compose up -d → 观察 30 分钟 → 记录回滚 tag。
+    # 回滚：cp config.single-key.yaml config.yaml && cp docker-compose.single-key.yml docker-compose.yml && up -d
+    image: ghcr.io/berriai/litellm:main-v1.66.0-stable
     container_name: litellm-proxy
     restart: unless-stopped
     ports:
@@ -9,7 +12,54 @@ services:
       - ./config.yaml:/app/config.yaml:ro
     environment:
       - LITELLM_MASTER_KEY=${LITELLM_MASTER_KEY}
-      - DEEPSEEK_API_KEY=${DEEPSEEK_API_KEY}
-      - VOLCENGINE_API_KEY=${VOLCENGINE_API_KEY}
-      - ALIYUN_API_KEY=${ALIYUN_API_KEY}
+      # 缓存与"Key 冷却"共用这一个 Redis（容器内网，不暴露到宿主机）
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      # 第一把 Key 沿用旧变量名（不改生产 env 文件）；第二把未配置时回落到第一把，
+      # 因此「立刻部署」不会因为缺 *_KEY_2 起不来；配了 *_KEY_2 即自动变成真池。
+      - DEEPSEEK_API_KEY_1=${DEEPSEEK_API_KEY_1:-${DEEPSEEK_API_KEY}}
+      - DEEPSEEK_API_KEY_2=${DEEPSEEK_API_KEY_2:-${DEEPSEEK_API_KEY}}
+      - VOLCENGINE_API_KEY_1=${VOLCENGINE_API_KEY_1:-${VOLCENGINE_API_KEY}}
+      - VOLCENGINE_API_KEY_2=${VOLCENGINE_API_KEY_2:-${VOLCENGINE_API_KEY}}
+      - ALIYUN_API_KEY_1=${ALIYUN_API_KEY_1:-${ALIYUN_API_KEY}}
+      - ALIYUN_API_KEY_2=${ALIYUN_API_KEY_2:-${ALIYUN_API_KEY}}
+      # 其它厂商保持单 Key
+      - MOONSHOT_API_KEY=${MOONSHOT_API_KEY:-}
+      - ZHIPU_API_KEY=${ZHIPU_API_KEY:-}
+      - BAIDU_API_KEY=${BAIDU_API_KEY:-}
+      - HUNYUAN_API_KEY=${HUNYUAN_API_KEY:-}
+      - STEPFUN_API_KEY=${STEPFUN_API_KEY:-}
+      - YI_API_KEY=${YI_API_KEY:-}
+      - SPARK_API_KEY=${SPARK_API_KEY:-}
+      - BAICHUAN_API_KEY=${BAICHUAN_API_KEY:-}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - GOOGLE_API_KEY=${GOOGLE_API_KEY:-}
+      - XAI_API_KEY=${XAI_API_KEY:-}
+      - MISTRAL_API_KEY=${MISTRAL_API_KEY:-}
+      - COHERE_API_KEY=${COHERE_API_KEY:-}
+    depends_on:
+      - redis
     command: --config /app/config.yaml --port 4000
+    # 单实例上限：异常时先打满 2 核/2G，而不是拖垮整台机器
+    cpus: "2.0"
+    mem_limit: 2g
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:4000/health/liveliness', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+
+  # 缓存 + Key 冷却状态。数据可丢（重启即清空），所以不挂持久卷。
+  redis:
+    image: redis:7-alpine
+    container_name: litellm-redis
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 30s
+      timeout: 3s
+      retries: 3

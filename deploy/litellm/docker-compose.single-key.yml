@@ -1,0 +1,27 @@
+services:
+  litellm:
+    # 固定版本：main-latest 一旦上游有破坏性变更，重启即事故。
+    # 升级流程：预发验证 → 改这一行 → docker compose up -d → 观察 30 分钟 → 记录回滚 tag。
+    # 回滚：把 tag 改回上一版并 up -d（配置在 ./config.yaml，不受镜像版本影响）。
+    image: ghcr.io/berriai/litellm:main-v1.66.0-stable
+    container_name: litellm-proxy
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:4000:4000"
+    volumes:
+      - ./config.yaml:/app/config.yaml:ro
+    environment:
+      - LITELLM_MASTER_KEY=${LITELLM_MASTER_KEY}
+      - DEEPSEEK_API_KEY=${DEEPSEEK_API_KEY}
+      - VOLCENGINE_API_KEY=${VOLCENGINE_API_KEY}
+      - ALIYUN_API_KEY=${ALIYUN_API_KEY}
+    command: --config /app/config.yaml --port 4000
+    # 单实例上限：异常时先打满 2 核/2G，而不是拖垮整台机器
+    cpus: "2.0"
+    mem_limit: 2g
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:4000/health/liveliness', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s

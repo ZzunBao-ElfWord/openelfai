@@ -1,19 +1,65 @@
+# OpenElf 模型网关配置（LiteLLM Proxy）
+#
+# 本次变更（相对 config.single-key.yaml）：
+#   1) Key 池化：DeepSeek / 豆包 / 通义 各两条 deployment，按 weight 加权；
+#      第二把 Key 未配置时会自动回落到第一把（见 docker-compose.yml 的 ${X_2:-${X}}），
+#      所以「现在就部署」不会因为缺 *_KEY_2 而起不来；配了第二把即自动变真池。
+#   2) Redis 精确缓存（ttl 600s）：只缓存完全相同的请求。
+#      注意：不要换成语义缓存（redis-semantic 等）—— 官方明确说明多轮/Agent 场景会回放旧回复。
+#   3) 路由可靠性：失败重试、坏 Key 冷却、跨厂商 fallback；冷却状态存 Redis（多实例共享）。
+#
+# 回滚：cp config.single-key.yaml config.yaml && docker compose up -d
+
 model_list:
+  # ── DeepSeek：两把 Key（无 KEY_2 时两条指向同一把，等价于单 Key，无副作用）──
   - model_name: deepseek/deepseek-chat
     litellm_params:
       model: deepseek/deepseek-chat
-      api_key: os.environ/DEEPSEEK_API_KEY
+      api_key: os.environ/DEEPSEEK_API_KEY_1
       api_base: https://api.deepseek.com
+      rpm: 300
+      weight: 3
+  - model_name: deepseek/deepseek-chat
+    litellm_params:
+      model: deepseek/deepseek-chat
+      api_key: os.environ/DEEPSEEK_API_KEY_2
+      api_base: https://api.deepseek.com
+      rpm: 300
+      weight: 1
+
+  # ── 豆包（火山方舟）──
   - model_name: doubao/llama-3-70b
     litellm_params:
       model: openai/doubao-seed-2-1-pro-260915
-      api_key: os.environ/VOLCENGINE_API_KEY
+      api_key: os.environ/VOLCENGINE_API_KEY_1
       api_base: https://ark.cn-beijing.volces.com/api/v3
+      rpm: 120
+      weight: 3
+  - model_name: doubao/llama-3-70b
+    litellm_params:
+      model: openai/doubao-seed-2-1-pro-260915
+      api_key: os.environ/VOLCENGINE_API_KEY_2
+      api_base: https://ark.cn-beijing.volces.com/api/v3
+      rpm: 120
+      weight: 1
+
+  # ── 通义千问（阿里云百炼）──
   - model_name: qwen/qwen-turbo
     litellm_params:
       model: openai/qwen-turbo
-      api_key: os.environ/ALIYUN_API_KEY
+      api_key: os.environ/ALIYUN_API_KEY_1
       api_base: https://dashscope.aliyuncs.com/compatible-mode/v1
+      rpm: 300
+      weight: 3
+  - model_name: qwen/qwen-turbo
+    litellm_params:
+      model: openai/qwen-turbo
+      api_key: os.environ/ALIYUN_API_KEY_2
+      api_base: https://dashscope.aliyuncs.com/compatible-mode/v1
+      rpm: 300
+      weight: 1
+
+  # ── 以下厂商保持单 Key ──────────────────────────────────────────────
   - model_name: moonshot/kimi-k2
     litellm_params:
       model: openai/kimi-k2-0711-preview
@@ -51,7 +97,7 @@ model_list:
       api_base: https://spark-api-open.xf-yun.com/v1
   - model_name: baichuan/Baichuan4
     litellm_params:
-      model: openai/Baichuan4
+      model: openai/Baicuan4
       api_key: os.environ/BAICHUAN_API_KEY
       api_base: https://api.baichuan-ai.com/v1
   # —— 海外厂商：后台逐个配置 API Key 后即可调用 ——
@@ -84,6 +130,32 @@ model_list:
 litellm_settings:
   drop_params: true
   set_verbose: false
+  # 上游单次请求超时（秒）；重试次数由 router_settings 统一控制
+  request_timeout: 45
+  # 精确匹配缓存：键 = 完整请求哈希，多轮/工具调用安全
+  cache: true
+  cache_params:
+    type: redis
+    host: os.environ/REDIS_HOST
+    port: os.environ/REDIS_PORT
+    ttl: 600
+    supported_call_types: ["acompletion", "completion"]
+
+router_settings:
+  # 官方推荐：按 weight/rpm 加权，延迟开销最低
+  routing_strategy: simple-shuffle
+  # 同一 deployment 连续失败 2 次 → 冷却 60s，流量切到同组另一把 Key
+  allowed_fails: 2
+  cooldown_time: 60
+  # 每请求最多重试 2 次（会换 deployment / 换厂商）
+  num_retries: 2
+  # 冷却是跨实例共享的：多副本部署时必须配 Redis，否则各实例各算各的
+  redis_host: os.environ/REDIS_HOST
+  redis_port: os.environ/REDIS_PORT
+  fallbacks:
+    - deepseek/deepseek-chat: ["qwen/qwen-turbo", "doubao/llama-3-70b"]
+    - doubao/llama-3-70b: ["deepseek/deepseek-chat"]
+    - qwen/qwen-turbo: ["deepseek/deepseek-chat"]
 
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY

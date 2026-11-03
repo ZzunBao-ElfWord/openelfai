@@ -1,0 +1,97 @@
+# LiteLLM 池化 / 路由 / 缓存 示例配置
+#
+# 用途：把「一厂商一把 Key」升级成「一厂商多把 Key 自动轮询 + 冷却 + 重试 + 缓存」。
+# 这是 deploy/litellm/config.yaml 的目标形态，先在预发验证再替换；
+# 现有 config.yaml 保持不动，避免生产环境缺 *_KEY_2 时直接起不来。
+#
+# 关键点（都能在 LiteLLM 里直接配置，不需要自己写选择器）：
+#   - 同一个 model_name 写多个 deployment → 自动做负载均衡；
+#   - litellm_params 里给每个 deployment 配 rpm / tpm / weight；
+#   - router_settings 里统一配重试次数、冷却时间、fallback 链；
+#   - litellm_settings.cache 用 Redis「精确匹配」缓存（不要用 semantic，见 README）。
+
+model_list:
+  # ── DeepSeek：两把 Key 池化 ───────────────────────────────────────────
+  - model_name: deepseek/deepseek-chat
+    litellm_params:
+      model: deepseek/deepseek-chat
+      api_base: https://api.deepseek.com
+      api_key: os.environ/DEEPSEEK_API_KEY_1
+      rpm: 300
+      weight: 3
+  - model_name: deepseek/deepseek-chat
+    litellm_params:
+      model: deepseek/deepseek-chat
+      api_base: https://api.deepseek.com
+      api_key: os.environ/DEEPSEEK_API_KEY_2
+      rpm: 300
+      weight: 1
+
+  # ── 豆包（火山方舟）：两把 Key ────────────────────────────────────────
+  - model_name: doubao/llama-3-70b
+    litellm_params:
+      model: openai/doubao-seed-2-1-pro-260915
+      api_base: https://ark.cn-beijing.volces.com/api/v3
+      api_key: os.environ/VOLCENGINE_API_KEY_1
+      rpm: 120
+      weight: 1
+  - model_name: doubao/llama-3-70b
+    litellm_params:
+      model: openai/doubao-seed-2-1-pro-260915
+      api_base: https://ark.cn-beijing.volces.com/api/v3
+      api_key: os.environ/VOLCENGINE_API_KEY_2
+      rpm: 120
+      weight: 1
+
+  # ── 通义千问（阿里云百炼）──────────────────────────────────────────────
+  - model_name: qwen/qwen-turbo
+    litellm_params:
+      model: openai/qwen-turbo
+      api_base: https://dashscope.aliyuncs.com/compatible-mode/v1
+      api_key: os.environ/ALIYUN_API_KEY_1
+      rpm: 300
+      weight: 1
+
+  # 其余厂商（moonshot / zhipu / baidu / hunyuan / stepfun / yi / spark /
+  # baichuan / openai / anthropic / google / xai / mistral / cohere）
+  # 按同样方式补：一个 model_name 可多 deployment，单 Key 时只写一条即可。
+
+litellm_settings:
+  drop_params: true
+  set_verbose: false
+  # 上游单次超时；重试与冷却交给 router_settings，不在这里调大
+  request_timeout: 45
+  # 精确匹配缓存：多轮对话/工具调用频繁的场景只能用这种（语义缓存会回放过期回复）
+  cache: true
+  cache_params:
+    type: redis
+    host: os.environ/REDIS_HOST
+    port: os.environ/REDIS_PORT
+    password: os.environ/REDIS_PASSWORD
+    ttl: 600          # 秒；只缓存完全相同的请求
+    supported_call_types: ["acompletion", "completion"]
+
+router_settings:
+  # simple-shuffle 是官方推荐：按 weight/rpm 做加权，延迟开销最低
+  routing_strategy: simple-shuffle
+  # 一个 deployment 连续失败多少次进入冷却、冷却多久（秒）
+  allowed_fails: 2
+  cooldown_time: 60
+  # 每个请求最多重试几次（会换 deployment/厂商）
+  num_retries: 2
+  retry_after: 0
+  # 主模型不可用时的降级顺序
+  fallbacks:
+    - deepseek/deepseek-chat: ["qwen/qwen-turbo", "doubao/llama-3-70b"]
+    - doubao/llama-3-70b: ["deepseek/deepseek-chat"]
+    - qwen/qwen-turbo: ["deepseek/deepseek-chat"]
+  # 用 Redis 记录冷却与用量（多实例部署时必须开，否则各实例各算各的）
+  redis_host: os.environ/REDIS_HOST
+  redis_port: os.environ/REDIS_PORT
+  redis_password: os.environ/REDIS_PASSWORD
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  # 打开后可用 /model/new 动态增删 deployment（后台加 Key 不必改文件重启）
+  store_model_in_db: true
+  database_url: os.environ/LITELLM_DATABASE_URL

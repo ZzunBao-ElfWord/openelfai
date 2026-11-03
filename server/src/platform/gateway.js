@@ -1,6 +1,34 @@
-'use strict';
+﻿'use strict';
 const crypto = require('node:crypto');
 const { verifyKey, keyPrefix } = require('./api_key');
+
+// BPE 分词器：用于预授权的 token 估算。拿了就比 chars/2.2 准得多
+// （中文尤其明显：一个汉字≈1 token，而 chars/2.2 会严重低估）。
+// 依赖缺失时自动退回经验估算，不影响功能。
+let encodeTokens = null;
+try {
+  ({ encode: encodeTokens } = require('gpt-tokenizer'));
+} catch (_) {
+  encodeTokens = null;
+}
+
+function estimatePromptTokens(messages, tools) {
+  const text = (messages || []).map((m) => {
+    if (typeof m.content === 'string') return m.content;
+    if (Array.isArray(m.content)) {
+      return m.content.map((part) => (typeof part?.text === 'string' ? part.text : '')).join('');
+    }
+    return '';
+  }).join('\n');
+  const toolText = tools ? JSON.stringify(tools) : '';
+  if (encodeTokens) {
+    try {
+      return Math.max(1, encodeTokens(toolText ? text + '\n' + toolText : text).length);
+    } catch (_) { /* 退回估算 */ }
+  }
+  const chars = text.length + toolText.length;
+  return Math.max(1, Math.ceil(chars / 2.2));
+}
 
 function createGateway({ db, billing, upstream }) {
   async function resolveKey(authorization) {
@@ -52,16 +80,8 @@ function createGateway({ db, billing, upstream }) {
     const price = priceRows[0];
 
     // 估算 prompt 长度：兼容多模态 content 数组，并把 tools 定义计入预授权。
-    const contentChars = (m) => {
-      if (typeof m.content === 'string') return m.content.length;
-      if (Array.isArray(m.content)) {
-        return m.content.reduce((s, p) => s + (typeof p?.text === 'string' ? p.text.length : 0), 0);
-      }
-      return 0;
-    };
-    let promptEst = messages.reduce((s, m) => s + contentChars(m), 0);
-    if (passthrough.tools) promptEst += JSON.stringify(passthrough.tools).length;
-    const promptTokens = Math.max(1, Math.ceil(promptEst / 2.2));
+    // 预授权只是冻结上限，最终以响应里的真实 usage 结算；但估得越准，用户可用额度越准。
+    const promptTokens = estimatePromptTokens(messages, passthrough.tools);
     const maxTok = max_tokens || 4096;
     const start = Date.now();
 
@@ -174,4 +194,4 @@ function createGateway({ db, billing, upstream }) {
   return { chatCompletionsHandler, internalChatHandler, resolveKey };
 }
 
-module.exports = { createGateway };
+module.exports = { createGateway, estimatePromptTokens };

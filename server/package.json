@@ -9,6 +9,7 @@
   },
   "scripts": {
     "start": "node src/index.js",
+    "reconcile:earnings": "node scripts/reconcile-earnings.cjs",
     "test": "node --test test/auth.test.js",
     "test:world": "node --test test/world_agents.test.js",
     "test:videos": "node --test test/world_videos.test.js",
@@ -35,8 +36,10 @@
     "@alicloud/tea-util": "^1.4.11",
     "@apple/app-store-server-library": "3.1.0",
     "@fastify/rate-limit": "^11.2.1",
+    "@prometheus-io/client": "^0.16.1",
     "alipay-sdk": "4.14.0",
     "fastify": "^5.12.7",
+    "gpt-tokenizer": "^4.1.0",
     "jsonwebtoken": "^9.0.2",
     "langfuse": "^3.39.2",
     "mysql2": "^3.24.6"
