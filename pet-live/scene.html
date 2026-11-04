@@ -1,0 +1,698 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>大肥鱼直播间场景</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #0b0906; }
+  #fit { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
+  #stage { position: relative; flex: none; width: 720px; height: 1280px; transform-origin: center;
+    background: url('/assets/room-v.jpg') 50% 58% / cover no-repeat #0b0906;
+    overflow: hidden; font-family: "Microsoft YaHei", sans-serif; }
+
+  /* 统一色调：整体压暗 + 更重的暗角 */
+  #grade { position: absolute; inset: 0; pointer-events: none; z-index: 1;
+    background:
+      radial-gradient(ellipse at 50% 45%, rgba(0,0,0,0) 30%, rgba(3,2,1,.78) 100%),
+      linear-gradient(rgba(10,7,4,.34), rgba(4,3,2,.5)); }
+
+  /* 漂浮尘埃 */
+  .dust { position: absolute; bottom: -20px; border-radius: 50%; z-index: 2;
+    background: radial-gradient(circle, rgba(255,224,170,.5), rgba(255,224,170,0) 70%);
+    animation: drift linear infinite; }
+  @keyframes drift { to { transform: translate(30px, -1300px); } }
+
+  /* 顶部状态面板：下移避开抖音状态栏/人气榜遮挡区 */
+  #panel { display: none; }
+  #dot { width: 10px; height: 10px; border-radius: 50%; background: #e8c07f; flex: none;
+    box-shadow: 0 0 10px #e8c07f; animation: pulse 1.6s ease-in-out infinite; }
+  @keyframes pulse { 50% { transform: scale(.72); opacity: .6; } }
+  #stateText { font-size: 16px; font-weight: 700; color: #f5d9a8; letter-spacing: 1px; }
+  #statLine { font-size: 12px; color: #c9b391; border-left: 1px solid rgba(232,192,127,.35);
+    padding-left: 10px; }
+
+  /* 桌宠：游走容器（JS 驱动位置），近大远小 + 走路摇摆 */
+  #walker { position: absolute; left: 266px; bottom: 480px; z-index: 3; transform: translateX(-50%); }
+  #petFlip { transform-origin: 50% 100%; }
+  #pet { display: block; width: 580px;
+    filter: brightness(.82) saturate(.85) sepia(.22) contrast(.96)
+      drop-shadow(0 10px 18px rgba(0,0,0,.55)); }
+  #petShadow { width: 500px; height: 68px; margin: -22px auto 0; border-radius: 50%;
+    background: radial-gradient(ellipse, rgba(5,3,2,.75), rgba(5,3,2,0) 70%);
+    filter: blur(4px); }
+  #walker.walking #pet { animation: waddle .5s ease-in-out infinite; }
+  /* 说话/收礼时凑近镜头：身体前倾放大，制造"看着你说话"的对视感和压迫感 */
+  #pet { transition: transform .5s ease; }
+  #walker.closeup #pet { transform: scale(1.14) translateY(-10px); }
+  /* 弹幕来了瞄一眼镜头：快速点个头 */
+  #walker.peek #pet { animation: peekBob .7s ease; }
+  @keyframes peekBob { 40% { transform: translateY(-14px) scale(1.05); } }
+  @keyframes waddle { 25% { transform: rotate(2.5deg) translateY(-6px); } 75% { transform: rotate(-2.5deg); } }
+  /* 跳上/跳下床的弧线 */
+  #walker.hopping #pet { animation: hopArc .72s cubic-bezier(.3,.7,.4,1); }
+  @keyframes hopArc {
+    0% { transform: translateY(0) scale(1); }
+    40% { transform: translateY(-72px) scale(1.06, .94); }
+    75% { transform: translateY(5px) scale(.96, 1.04); }
+    100% { transform: translateY(0) scale(1); }
+  }
+
+  /* 弹幕流：不显示（观众端已有官方弹幕区），保留DOM供逻辑触发用 */
+  #feed { display: none; }
+  .dm { background: rgba(26, 20, 13, .6); border: 1px solid rgba(232,192,127,.2);
+    border-left: 3px solid #c9a06a; border-radius: 10px; padding: 6px 10px; color: #f4ead8;
+    font-size: 14px; line-height: 1.4; animation: slideIn .28s ease-out; word-break: break-all;
+    backdrop-filter: blur(3px); }
+  .dm .nick { color: #eec98e; font-weight: 700; margin-right: 6px; }
+  .dm.gift { border-left-color: #ffd47f; border-color: rgba(255, 212, 127, .6);
+    background: linear-gradient(90deg, rgba(94,66,16,.88), rgba(46,34,14,.85)); }
+  .dm.gift .nick { color: #ffd47f; }
+  @keyframes slideIn { from { transform: translateX(50px); opacity: 0; } }
+
+  /* 字幕气泡：跟随大肥鱼头顶 */
+  #subtitle { position: absolute; left: 266px; bottom: 700px; transform: translateX(-50%);
+    max-width: 460px; z-index: 20; text-align: center; font-size: 22px; font-weight: 700;
+    color: #fff6e8; text-shadow: 0 2px 10px rgba(0,0,0,.9);
+    background: rgba(20, 14, 9, .72); border: 1px solid rgba(232,192,127,.45);
+    border-radius: 20px; padding: 10px 24px; line-height: 1.4; backdrop-filter: blur(6px);
+    box-shadow: 0 8px 30px rgba(0,0,0,.5), 0 0 26px rgba(232,192,127,.2);
+    transition: left .8s ease, bottom .8s ease; }
+  #subtitle::after { content: ''; position: absolute; left: 50%; bottom: -12px; transform: translateX(-50%);
+    border: 6px solid transparent; border-top: 8px solid rgba(20, 14, 9, .72); }
+  #subtitle:empty { display: none; }
+
+  /* 玩法引导提示条：不显示，玩法由大肥鱼口播引导 */
+  #hint { display: none; }
+  /* 场景动作：转圈（绕身翻转）/ 喝醉摇晃 */
+  @keyframes spinTurn { from { transform: rotateY(0); } to { transform: rotateY(360deg); } }
+  .spinning #pet { animation: spinTurn 1.4s ease-in-out; }
+  @keyframes dizzyWobble { 0%,100% { transform: rotate(0); } 25% { transform: rotate(-6deg); } 75% { transform: rotate(6deg); } }
+  .dizzy #pet { animation: dizzyWobble .5s ease-in-out infinite; }
+
+  /* 大礼全屏特效：金光扫过 + 横幅 */
+  #flash { position: absolute; inset: 0; z-index: 40; pointer-events: none; opacity: 0;
+    background: radial-gradient(ellipse at 50% 40%, rgba(255,214,120,.55), rgba(255,180,60,.15) 55%, transparent 75%); }
+  #flash.on { animation: flashSweep 2.6s ease-out; }
+  @keyframes flashSweep { 0% { opacity: 0; } 12% { opacity: 1; } 100% { opacity: 0; } }
+  #splash { position: absolute; left: 50%; top: 34%; transform: translate(-50%,-50%) scale(.6);
+    z-index: 41; pointer-events: none; opacity: 0; text-align: center;
+    font-size: 44px; font-weight: 900; letter-spacing: 4px; color: #ffe9b8;
+    text-shadow: 0 0 24px rgba(255,190,80,.9), 0 4px 12px rgba(0,0,0,.8);
+    background: linear-gradient(90deg, rgba(94,66,16,.9), rgba(140,96,26,.9));
+    border: 2px solid rgba(255,212,127,.8); border-radius: 24px; padding: 20px 48px;
+    box-shadow: 0 0 60px rgba(255,190,80,.45), inset 0 0 30px rgba(255,220,150,.25); }
+  #splash.on { animation: splashPop 3s cubic-bezier(.2,1.4,.4,1); }
+  @keyframes splashPop {
+    0% { opacity: 0; transform: translate(-50%,-50%) scale(.5); }
+    12% { opacity: 1; transform: translate(-50%,-50%) scale(1.08); }
+    20% { transform: translate(-50%,-50%) scale(1); }
+    80% { opacity: 1; }
+    100% { opacity: 0; transform: translate(-50%,-56%) scale(1); }
+  }
+
+  /* 投票实时进度条 */
+  #vote { position: absolute; left: 50%; top: 250px; transform: translateX(-50%); z-index: 30;
+    width: 460px; background: rgba(24, 18, 12, .82); border: 1px solid rgba(232,192,127,.45);
+    border-radius: 18px; padding: 14px 20px 16px; backdrop-filter: blur(6px);
+    box-shadow: 0 8px 30px rgba(0,0,0,.5); display: none; }
+  #vote.on { display: block; animation: voteIn .3s ease-out; }
+  @keyframes voteIn { from { transform: translate(-50%,-14px); opacity: 0; } }
+  #vote .vtitle { color: #f5d9a8; font-size: 16px; font-weight: 700; text-align: center;
+    margin-bottom: 10px; letter-spacing: 2px; }
+  #vote .vrow { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+  #vote .vlab { flex: none; width: 44px; color: #eec98e; font-size: 14px; font-weight: 700; }
+  #vote .vbarwrap { flex: 1; height: 16px; border-radius: 8px; background: rgba(255,255,255,.08); overflow: hidden; }
+  #vote .vbar { height: 100%; width: 0; border-radius: 8px; transition: width .4s ease;
+    background: linear-gradient(90deg, #c9a06a, #ffd47f); box-shadow: 0 0 10px rgba(255,212,127,.5); }
+  #vote .vbar.b2 { background: linear-gradient(90deg, #7fa8c9, #a8d8ff); box-shadow: 0 0 10px rgba(168,216,255,.5); }
+  #vote .vnum { flex: none; width: 36px; text-align: right; color: #f4ead8; font-size: 15px; font-weight: 700; }
+
+  /* 礼物实体：从上方掉入房间，等大肥鱼来捡 */
+  .drop { position: absolute; z-index: 4; font-size: 46px; transform: translateX(-50%);
+    filter: drop-shadow(0 6px 8px rgba(0,0,0,.5)); animation: dropFall .9s cubic-bezier(.3,.6,.4,1);
+    transition: opacity .3s; }
+  @keyframes dropFall {
+    0% { margin-bottom: 700px; opacity: 0; }
+    15% { opacity: 1; }
+    70% { margin-bottom: 0; }
+    85% { margin-bottom: 26px; }
+    100% { margin-bottom: 0; }
+  }
+  /* 吃掉时的 +1 飘字 */
+  .float1 { position: absolute; z-index: 25; font-size: 22px; font-weight: 900; color: #ffd47f;
+    text-shadow: 0 2px 8px rgba(0,0,0,.8); pointer-events: none;
+    animation: floatUp 1.4s ease-out forwards; }
+  @keyframes floatUp { to { transform: translateY(-70px); opacity: 0; } }
+  /* 点赞里程碑爱心粒子 */
+  .heart { position: absolute; bottom: 180px; z-index: 35; font-size: 30px; pointer-events: none;
+    animation: heartUp 3.2s ease-out forwards; }
+  @keyframes heartUp {
+    0% { opacity: 0; transform: translateY(0) scale(.5); }
+    15% { opacity: 1; }
+    100% { opacity: 0; transform: translateY(-700px) translateX(var(--sway)) scale(1.1); }
+  }
+  /* 已投喂计数：不显示，捡食+1飘字保留 */
+  #fishCount { display: none; }
+
+  /* ---------- 被困在手机里：一层看不见的玻璃 ---------- */
+  /* 玻璃反光/暗角：让画面像是手机屏幕里的房间，大肥鱼被关在玻璃后面 */
+  #glass { position: absolute; inset: 0; z-index: 5; pointer-events: none;
+    background:
+      linear-gradient(118deg, rgba(255,255,255,.09) 0%, rgba(255,255,255,.03) 15%, rgba(255,255,255,0) 33%),
+      radial-gradient(130% 80% at 50% 0%, rgba(255,255,255,.055), rgba(255,255,255,0) 52%);
+    box-shadow: inset 0 0 64px rgba(0,0,0,.44), inset 0 0 0 1px rgba(255,255,255,.04); }
+  #glass::after { content: ''; position: absolute; inset: -30% -40%;
+    background: linear-gradient(104deg, transparent 42%, rgba(255,255,255,.06) 48%,
+      rgba(255,255,255,.12) 51%, transparent 58%);
+    animation: glassSheen 16s ease-in-out infinite; }
+  @keyframes glassSheen { 0%, 100% { transform: translateX(-12%); } 50% { transform: translateX(12%); } }
+  #glassFx { position: absolute; inset: 0; z-index: 6; pointer-events: none; }
+
+  /* 观众隔着玻璃点了下屏幕：涟漪 */
+  .tap { position: absolute; width: 180px; height: 180px; border-radius: 50%;
+    transform: translate(-50%,-50%); border: 2px solid rgba(255,236,196,.8);
+    box-shadow: 0 0 24px rgba(255,214,130,.55), inset 0 0 24px rgba(255,214,130,.28);
+    animation: tapRipple .95s ease-out forwards; }
+  @keyframes tapRipple {
+    0% { transform: translate(-50%,-50%) scale(.08); opacity: .95; }
+    65% { opacity: .45; }
+    100% { transform: translate(-50%,-50%) scale(1); opacity: 0; }
+  }
+  /* 贴着玻璃说话/喘气：玻璃上浮起一团雾 */
+  .breath { position: absolute; width: 150px; height: 150px; border-radius: 50%;
+    transform: translate(-50%,-50%); filter: blur(5px); animation: breathFog 2.8s ease-out forwards;
+    background: radial-gradient(circle, rgba(255,255,255,.34), rgba(255,255,255,.12) 46%, rgba(255,255,255,0) 72%); }
+  @keyframes breathFog {
+    0% { opacity: 0; transform: translate(-50%,-50%) scale(.55); }
+    22% { opacity: .85; }
+    100% { opacity: 0; transform: translate(-50%,-52%) scale(1.3); }
+  }
+  /* 脸颊贴在玻璃上留下的雾印，慢慢散掉 */
+  .smudge { position: absolute; width: 120px; height: 96px; border-radius: 50%;
+    transform: translate(-50%,-50%) rotate(-8deg); filter: blur(6px);
+    animation: smudgeFade 5.5s ease-out forwards;
+    background: radial-gradient(circle at 50% 45%, rgba(255,255,255,.3), rgba(255,255,255,.12) 55%, rgba(255,255,255,0) 75%); }
+  @keyframes smudgeFade {
+    0% { opacity: 0; transform: translate(-50%,-50%) scale(.7) rotate(-8deg); }
+    18% { opacity: .9; }
+    70% { opacity: .5; }
+    100% { opacity: 0; transform: translate(-50%,-50%) scale(1.05) rotate(-8deg); }
+  }
+  /* 隔着玻璃贴脸：身体压向屏幕内侧，像被关在手机里够不出去 */
+  #walker.pressing #pet { animation: pressGlass .8s ease-out forwards; }
+  @keyframes pressGlass {
+    0% { transform: scale(1); }
+    30% { transform: scale(1.24, 1.16) translateY(-10px); }
+    48% { transform: scale(1.18, 1.1) translateY(-8px); }
+    66% { transform: scale(1.22, 1.14) translateY(-10px); }
+    100% { transform: scale(1.2, 1.12) translateY(-9px); }
+  }
+</style>
+</head>
+<body>
+<div id="fit">
+  <div id="stage">
+    <div id="grade"></div>
+    <div id="panel">
+      <div id="dot"></div>
+      <div id="stateText">闲聊中</div>
+      <div id="statLine">已回复 0 条弹幕</div>
+    </div>
+    <div id="feed"></div>
+    <div id="hint">发弹幕聊天 · 点歌/求签/猜拳/打卡/抽奖/真心话/怼我</div>
+    <div id="vote">
+      <div class="vtitle">投票进行中 · 扣 1 或 2</div>
+      <div class="vrow"><span class="vlab">选项1</span><div class="vbarwrap"><div class="vbar" id="bar1"></div></div><span class="vnum" id="num1">0</span></div>
+      <div class="vrow"><span class="vlab">选项2</span><div class="vbarwrap"><div class="vbar b2" id="bar2"></div></div><span class="vnum" id="num2">0</span></div>
+    </div>
+    <div id="flash"></div>
+    <div id="splash"></div>
+    <div id="fishCount">🐟 已投喂 0</div>
+    <div id="glass"></div>
+    <div id="glassFx"></div>
+    <div id="walker">
+      <div id="petFlip">
+        <video id="pet" src="/assets/idle.webm" autoplay loop muted playsinline></video>
+        <div id="petShadow"></div>
+      </div>
+    </div>
+    <div id="subtitle"></div>
+  </div>
+</div>
+<audio id="voice"></audio>
+<script>
+const ANIM = { idle: 'idle', thinking: 'think', talking: 'talk', gift: 'gift', happy: 'happy', greet: 'greet' };
+const STATE_LABEL = { idle: '闲聊中', thinking: '思考中…', talking: '回复中', gift: '收到礼物！' };
+const STATE_COLOR = { idle: '#e8c07f', thinking: '#ffd47f', talking: '#a8e6a3', gift: '#ff9de2' };
+const stage = document.getElementById('stage');
+const pet = document.getElementById('pet');
+const voice = document.getElementById('voice');
+const feed = document.getElementById('feed');
+const subtitle = document.getElementById('subtitle');
+const stateText = document.getElementById('stateText');
+const statLine = document.getElementById('statLine');
+const dot = document.getElementById('dot');
+let currentAnim = 'idle';
+let ambientToken = 0;   // 自主活动的代次，说话/状态变更会取消其回退
+
+// ---------- 手机喇叭音效：让大肥鱼的声音像从手机里、隔着一层玻璃透出来 ----------
+let audioCtx = null;
+function initPhoneAudio() {
+  if (audioCtx) { if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {}); return; }
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    audioCtx = new AC();
+    const src = audioCtx.createMediaElementSource(voice);
+    const hp = audioCtx.createBiquadFilter();    // 手机小喇叭低频弱
+    hp.type = 'highpass'; hp.frequency.value = 150; hp.Q.value = 0.7;
+    const peak = audioCtx.createBiquadFilter();  // 手机腔体共振
+    peak.type = 'peaking'; peak.frequency.value = 1400; peak.gain.value = 3; peak.Q.value = 1.2;
+    const lp = audioCtx.createBiquadFilter();    // 高频削掉，隔玻璃发闷
+    lp.type = 'lowpass'; lp.frequency.value = 5200; lp.Q.value = 0.6;
+    const comp = audioCtx.createDynamicsCompressor();
+    comp.threshold.value = -14; comp.knee.value = 12; comp.ratio.value = 4;
+    src.connect(hp).connect(peak).connect(lp).connect(comp).connect(audioCtx.destination);
+  } catch (e) { audioCtx = null; console.warn('[voice] 手机音效链不可用', e); }
+}
+// 开口前轻轻敲一下玻璃：短促咔哒，提示声音是从手机里传出来的
+function glassTap() {
+  if (!audioCtx) return;
+  try {
+    const len = Math.floor(audioCtx.sampleRate * 0.045);
+    const buf = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3);
+    const s = audioCtx.createBufferSource(); s.buffer = buf;
+    const f = audioCtx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 1900; f.Q.value = 1.6;
+    const g = audioCtx.createGain(); g.gain.value = 0.1;
+    s.connect(f).connect(g).connect(audioCtx.destination);
+    s.start(audioCtx.currentTime);
+  } catch { /* 音效失败不影响播音 */ }
+}
+
+// 视口等比缩放：竖版 720×1280，任何窗口尺寸都铺满且不变形
+function fit() {
+  const s = Math.min(innerWidth / 720, innerHeight / 1280);
+  stage.style.transform = `scale(${s})`;
+}
+addEventListener('resize', fit);
+fit();
+
+// 尘埃粒子
+for (let i = 0; i < 18; i++) {
+  const d = document.createElement('div');
+  const size = 4 + Math.random() * 14;
+  d.className = 'dust';
+  d.style.cssText = `left:${Math.random() * 100}%;width:${size}px;height:${size}px;
+    animation-duration:${9 + Math.random() * 14}s;animation-delay:${-Math.random() * 16}s;opacity:${.25 + Math.random() * .5}`;
+  stage.appendChild(d);
+}
+
+function setAnim(name) {
+  if (currentAnim === name) return;
+  currentAnim = name;
+  pet.src = `/assets/${ANIM[name]}.webm`;
+  pet.loop = name !== 'gift';
+  pet.play().catch(() => {});
+}
+pet.addEventListener('ended', () => setAnim('idle'));
+
+// ---------- 自由游走：遵循空间逻辑——地面/床面两个平面，跨平面必须经床沿跳上跳下 ----------
+const walker = document.getElementById('walker');
+const petFlip = document.getElementById('petFlip');
+const ZONES = [
+  { x1: 120, x2: 620, y1: 300, y2: 400, w: 3 },  // 地面（床尾前，靠近镜头，更大）
+  { x1: 90, x2: 400, y1: 460, y2: 560, w: 2 },   // 床面
+];
+const BED_Y = 440;                 // y >= 440 视为床上
+const EDGE = { floor: { x: 300, y: 400 }, bed: { x: 300, y: 460 } };  // 床沿两侧落点
+let cur = { x: 266, y: 480 };
+let walking = false, pauseUntil = 0, stateBusy = false;
+function depthScale(y) { const t = (y - 300) / (560 - 300); return 1.35 - t * 0.4; }
+const onBed = p => p.y >= BED_Y;
+function pickTarget() {
+  const bag = [];
+  for (const z of ZONES) for (let i = 0; i < z.w; i++) bag.push(z);
+  const z = bag[Math.random() * bag.length | 0];
+  return { x: z.x1 + Math.random() * (z.x2 - z.x1), y: z.y1 + Math.random() * (z.y2 - z.y1) };
+}
+// 平面内直线走
+function stride(tgt, done) {
+  walking = true;
+  const dist = Math.hypot(tgt.x - cur.x, tgt.y - cur.y);
+  const dur = Math.max(1.0, dist / 110);          // 走速 110px/秒
+  petFlip.style.transition = `transform ${dur}s linear`;
+  petFlip.style.transform = `scale(${depthScale(tgt.y)})`;   // 始终面朝镜头，只随纵深缩放
+  walker.classList.add('walking');
+  walker.style.transition = `left ${dur}s linear, bottom ${dur}s linear`;
+  walker.style.left = tgt.x + 'px';
+  walker.style.bottom = tgt.y + 'px';
+  cur = tgt;
+  setTimeout(() => {
+    walking = false;
+    walker.classList.remove('walking');
+    pauseUntil = Date.now() + 2000 + Math.random() * 5000;
+    done && done();
+  }, dur * 1000 + 80);
+}
+// 床沿跳上/跳下
+function hop(tgt, done) {
+  walking = true;
+  const dur = 0.72;
+  walker.classList.add('hopping');
+  petFlip.style.transition = `transform ${dur}s ease`;
+  petFlip.style.transform = `scale(${depthScale(tgt.y)})`;
+  walker.style.transition = `left ${dur}s ease-in-out, bottom ${dur}s ease-in-out`;
+  walker.style.left = tgt.x + 'px';
+  walker.style.bottom = tgt.y + 'px';
+  cur = tgt;
+  setTimeout(() => {
+    walking = false;
+    walker.classList.remove('hopping');
+    pauseUntil = Date.now() + 1500;
+    done && done();
+  }, dur * 1000 + 60);
+}
+function walkTo(tgt, done) {
+  if (walking) return;
+  if (onBed(cur) === onBed(tgt)) {
+    if (Math.hypot(tgt.x - cur.x, tgt.y - cur.y) >= 50) stride(tgt, done);
+    else done && done();
+    return;
+  }
+  // 跨平面：先走到床沿 → 跳过去 → 再继续走向目标
+  const from = onBed(cur) ? EDGE.bed : EDGE.floor;
+  const to = onBed(cur) ? EDGE.floor : EDGE.bed;
+  const after = () => {
+    if (Math.hypot(tgt.x - cur.x, tgt.y - cur.y) >= 50) stride(tgt, done);
+    else done && done();
+  };
+  if (Math.hypot(from.x - cur.x, from.y - cur.y) > 50)
+    stride(from, () => hop(to, after));
+  else
+    hop(to, after);
+}
+function tryWalk() {
+  if (stateBusy || walking) return;
+  if (Date.now() < pauseUntil) return;
+  // 有掉落物时优先去捡，不做随机游走
+  if (drops.length) { walkTo({ x: drops[0].x, y: drops[0].y }); return; }
+  // 偶尔扒到玻璃边上看外面，强化"被关在手机里"的感觉
+  if (Math.random() < 0.2) { glassRitual(); return; }
+  walkTo(pickTarget());
+}
+setInterval(tryWalk, 600);
+
+// ---------- 被困在手机里：隔玻璃互动 ----------
+// 观众发弹幕≈隔着玻璃点了下屏幕：玻璃上起涟漪，大肥鱼贴上去看，哈口气还留个雾印
+const glassFx = document.getElementById('glassFx');
+let lastGlassAt = 0;
+function headPoint() {
+  const s = depthScale(cur.y);
+  return { x: Math.min(Math.max(cur.x, 110), 610), top: 1280 - (cur.y + 322 * s) };
+}
+function glassFxEl(cls, x, top, life) {
+  const el = document.createElement('div');
+  el.className = cls;
+  el.style.left = x + 'px';
+  el.style.top = top + 'px';
+  glassFx.appendChild(el);
+  setTimeout(() => el.remove(), life);
+}
+function enterPressMode(dur = 3200) {
+  const head = headPoint();
+  glassFxEl('tap', head.x, head.top, 1000);
+  glassFxEl('breath', head.x, head.top, 3000);
+  setTimeout(() => glassFxEl('smudge', head.x, head.top, 6200), 900);
+  walker.classList.add('pressing', 'closeup');
+  pauseUntil = Date.now() + dur;
+  setTimeout(() => walker.classList.remove('pressing'), Math.max(600, dur - 700));
+  setTimeout(() => walker.classList.remove('closeup'), dur);
+}
+function glassInteract(isGift) {
+  if (isGift) return;                       // 礼物有自己的掉落+捡食演出
+  const now = Date.now();
+  if (now - lastGlassAt < 4000) return;      // 互动太密就收敛，别一直糊屏幕
+  lastGlassAt = now;
+  if (stateBusy || walking) {                // 忙的时候只留涟漪，不打断当前动作
+    const head = headPoint();
+    glassFxEl('tap', head.x + Math.random() * 80 - 40, head.top + Math.random() * 40 - 20, 1000);
+    return;
+  }
+  enterPressMode(3000);
+}
+function glassRitual() {
+  if (stateBusy || walking || Date.now() - lastGlassAt < 8000) return;
+  lastGlassAt = Date.now();
+  walkTo({ x: 330 + Math.random() * 160, y: 300 + Math.random() * 26 }, () => enterPressMode(3200));
+}
+
+// ---------- 礼物实体化：掉落 → 大肥鱼走过去吃掉 ----------
+const drops = [];             // 场景里待捡的掉落物 {el, x, y}
+let fedCount = 0;             // 已投喂计数
+const DROP_ICON = { fish: '🐟', beer: '🍺', rose: '🌹' };
+function doDrop(msg) {
+  const x = 150 + Math.random() * 400, y = 330 + Math.random() * 55;  // 落在地面活动区
+  const el = document.createElement('div');
+  el.className = 'drop';
+  el.textContent = DROP_ICON[msg.item] || '🐟';
+  el.style.left = x + 'px';
+  el.style.bottom = y + 'px';
+  stage.appendChild(el);
+  drops.push({ el, x, y, at: Date.now(), item: msg.item });
+  if (drops.length > 6) { const old = drops.shift(); old.el.remove(); }  // 最多堆6个防乱
+  // 5分钟没吃掉才清理；她正忙（说话/收礼）时顺延，不随便撤走
+  const expire = () => {
+    const i = drops.findIndex(d => d.el === el);
+    if (i < 0) return;
+    if (stateBusy) { setTimeout(expire, 30000); return; }
+    drops.splice(i, 1); el.style.opacity = '0'; setTimeout(() => el.remove(), 300);
+  };
+  setTimeout(expire, 300000);
+}
+// 每 0.5s 检查：走到掉落物旁边就吃掉
+setInterval(() => {
+  for (let i = drops.length - 1; i >= 0; i--) {
+    const d = drops[i];
+    if (Math.hypot(d.x - cur.x, d.y - cur.y) < 60) {
+      drops.splice(i, 1);
+      d.el.style.opacity = '0';
+      setTimeout(() => d.el.remove(), 300);
+      fedCount++;
+      document.getElementById('fishCount').textContent = `🐟 已投喂 ${fedCount}`;
+      // 吃掉的场景反应：啤酒醉醺醺摇晃 6 秒，玫瑰开心蹦一下
+      if (d.item === 'beer') {
+        walker.classList.add('dizzy');
+        setTimeout(() => walker.classList.remove('dizzy'), 6000);
+      } else if (d.item === 'rose' && !stateBusy) {
+        setAnim('happy');
+        setTimeout(() => { if (!stateBusy) setAnim('idle'); }, 2500);
+      }
+      // +1 飘字在大肥鱼头顶
+      const f = document.createElement('div');
+      f.className = 'float1';
+      f.textContent = '+1';
+      f.style.left = cur.x + 'px';
+      f.style.bottom = (cur.y + 200) + 'px';
+      stage.appendChild(f);
+      setTimeout(() => f.remove(), 1400);
+    }
+  }
+}, 500);
+// 点赞里程碑：满屏爱心
+function doHearts() {
+  for (let i = 0; i < 14; i++) {
+    const h = document.createElement('div');
+    h.className = 'heart';
+    h.textContent = ['❤️', '🧡', '💛', '💗'][i % 4];
+    h.style.left = (5 + Math.random() * 90) + '%';
+    h.style.setProperty('--sway', (Math.random() * 120 - 60) + 'px');
+    h.style.animationDelay = (Math.random() * 0.8) + 's';
+    stage.appendChild(h);
+    setTimeout(() => h.remove(), 4200);
+  }
+}
+// 初始比例
+petFlip.style.transform = `scale(${depthScale(cur.y)})`;
+
+function setState(s, replied, label, anim) {
+  ambientToken++;   // 任何正式状态变更都取消自主活动的回退
+  stateBusy = s !== 'idle';   // 说话/礼物时停下走动
+  stateText.textContent = label || STATE_LABEL[s] || s;
+  statLine.textContent = `已回复 ${replied} 条弹幕`;
+  const c = STATE_COLOR[s] || '#e8c07f';
+  dot.style.background = c;
+  dot.style.boxShadow = `0 0 10px ${c}`;
+  // 说话/收礼时凑近镜头对视观众，回 idle 时退回
+  walker.classList.toggle('closeup', s === 'talking' || s === 'gift');
+  if (s === 'idle') setAnim('idle');
+  else if (s === 'thinking') {
+    setAnim('thinking');
+    walkTo({ x: 280 + Math.random() * 140, y: 330 + Math.random() * 50 });  // 开口前走到前排中央
+  }
+  else if (s === 'talking') setAnim(ANIM[anim] ? anim : 'talking');   // greet=对镜头卖萌，talking=正常说话
+  else if (s === 'gift') setAnim('gift');
+}
+
+// 自主小动作：面板显示活动名，放对应动画，dur 后若无新状态则回 idle
+function doAmbient(msg) {
+  const t = ++ambientToken;
+  stateBusy = true;   // 做小动作时也暂停游走
+  stateText.textContent = msg.label;
+  dot.style.background = '#e8c07f';
+  dot.style.boxShadow = `0 0 10px #e8c07f`;
+  setAnim(msg.anim);
+  // 玻璃/屏幕相关的自主动作：先溜到最前排贴近玻璃，再贴上去看外面
+  if (/玻璃|屏幕/.test(msg.label) && !walking) {
+    walkTo({ x: 330 + Math.random() * 160, y: 300 + Math.random() * 26 }, () => {
+      if (ambientToken === t) enterPressMode(3200);
+    });
+  }
+  setTimeout(() => {
+    if (ambientToken === t) {
+      setAnim('idle');
+      stateBusy = false;
+      stateText.textContent = STATE_LABEL.idle;
+    }
+  }, msg.dur || 6000);
+}
+
+function addDanmaku(nick, content, isGift) {
+  const div = document.createElement('div');
+  div.className = 'dm' + (isGift ? ' gift' : '');
+  div.innerHTML = `<span class="nick"></span><span class="txt"></span>`;
+  div.querySelector('.nick').textContent = nick;
+  div.querySelector('.txt').textContent = content;
+  feed.appendChild(div);
+  while (feed.children.length > 4) feed.removeChild(feed.firstChild);
+  // 空闲时随机对新弹幕"瞄一眼镜头"，显得在认真看观众说话
+  if (!stateBusy && Math.random() < 0.25) {
+    walker.classList.remove('peek');
+    void walker.offsetWidth;
+    walker.classList.add('peek');
+    setTimeout(() => walker.classList.remove('peek'), 750);
+  }
+  // 观众的弹幕就是隔着玻璃点了一下屏幕：起涟漪，大肥鱼贴到玻璃上看
+  glassInteract(isGift);
+}
+
+// WS 断线自动重连（服务重启后无需手动刷新）
+let ws;
+function connect() {
+  ws = new WebSocket(`ws://${location.hostname}:7723`);
+  ws.onmessage = onWsMessage;
+  ws.onclose = () => setTimeout(connect, 3000);
+  ws.onerror = () => ws.close();
+}
+// 大礼特效：金光扫过 + 横幅弹出
+function doSplash(text) {
+  const flash = document.getElementById('flash');
+  const splash = document.getElementById('splash');
+  splash.textContent = text;
+  flash.classList.remove('on'); splash.classList.remove('on');
+  void flash.offsetWidth;   // 重启动画
+  flash.classList.add('on'); splash.classList.add('on');
+}
+// 投票进度条：start 显示清零，tick 实时更新，end 定格 6 秒后收起
+let voteHideTimer = 0;
+function doVote(msg) {
+  const box = document.getElementById('vote');
+  clearTimeout(voteHideTimer);
+  if (msg.phase === 'start') {
+    box.classList.add('on');
+    box.querySelector('.vtitle').textContent = '投票进行中 · 扣 1 或 2';
+    updateBars(0, 0);
+    return;
+  }
+  if (msg.phase === 'tick') { updateBars(msg.c1, msg.c2); return; }
+  if (msg.phase === 'end') {
+    updateBars(msg.c1, msg.c2);
+    box.querySelector('.vtitle').textContent = '投票结束';
+    voteHideTimer = setTimeout(() => box.classList.remove('on'), 6000);
+  }
+}
+function updateBars(c1, c2) {
+  const total = c1 + c2 || 1;
+  document.getElementById('bar1').style.width = (c1 / total * 100) + '%';
+  document.getElementById('bar2').style.width = (c2 / total * 100) + '%';
+  document.getElementById('num1').textContent = c1;
+  document.getElementById('num2').textContent = c2;
+}
+// 场景动作指令：上床/下床/凑镜头/转圈/趴床睡觉（弹幕指挥 + 深夜困意都用它）
+function spawnZzz() {
+  for (let i = 0; i < 3; i++) {
+    setTimeout(() => {
+      const z = document.createElement('div');
+      z.className = 'float1';
+      z.textContent = '💤';
+      z.style.left = (cur.x + 30 + i * 22) + 'px';
+      z.style.bottom = (cur.y + 210 + i * 14) + 'px';
+      stage.appendChild(z);
+      setTimeout(() => z.remove(), 1400);
+    }, i * 600);
+  }
+}
+function doAct(msg) {
+  const t = ++ambientToken;
+  stateBusy = true;
+  stateText.textContent = msg.label || '整活中';
+  const finish = dur => setTimeout(() => {
+    if (ambientToken === t) { stateBusy = false; stateText.textContent = STATE_LABEL.idle; setAnim('idle'); }
+  }, dur);
+  switch (msg.action) {
+    case 'bed':   walkTo({ x: 150 + Math.random() * 200, y: 470 + Math.random() * 70 }); finish(5000); break;
+    case 'floor': walkTo({ x: 250 + Math.random() * 250, y: 320 + Math.random() * 60 }); finish(5000); break;
+    case 'front':
+      walkTo({ x: 380 + Math.random() * 100, y: 300 + Math.random() * 40 },
+        () => { if (ambientToken === t) enterPressMode(3600); });
+      finish(6500); break;
+    case 'glass':
+      walkTo({ x: 330 + Math.random() * 160, y: 300 + Math.random() * 24 },
+        () => { if (ambientToken === t) enterPressMode(3600); });
+      finish(6500); break;
+    case 'spin':
+      walker.classList.remove('spinning'); void walker.offsetWidth;
+      walker.classList.add('spinning');
+      setTimeout(() => walker.classList.remove('spinning'), 1500);
+      finish(2000); break;
+    case 'sleep':
+      walkTo({ x: 160 + Math.random() * 120, y: 490 + Math.random() * 50 });
+      setTimeout(() => { if (ambientToken === t) spawnZzz(); }, 2600);
+      finish(9000); break;
+    default: finish(3000);
+  }
+}
+
+function onWsMessage({ data }) {
+  const msg = JSON.parse(data);
+  if (msg.type === 'state') setState(msg.state, msg.replied, msg.label, msg.anim);
+  else if (msg.type === 'ambient') doAmbient(msg);
+  else if (msg.type === 'act') doAct(msg);
+  else if (msg.type === 'danmaku') addDanmaku(msg.nickname, msg.content, /送出/.test(msg.content));
+  else if (msg.type === 'splash') doSplash(msg.text);
+  else if (msg.type === 'vote') doVote(msg);
+  else if (msg.type === 'drop') doDrop(msg);
+  else if (msg.type === 'hearts') doHearts();
+  else if (msg.type === 'speak') {
+    subtitle.textContent = msg.text;
+    // 气泡跟随大肥鱼头顶，边走边说
+    const s = depthScale(cur.y);
+    subtitle.style.left = Math.min(Math.max(cur.x, 160), 560) + 'px';
+    subtitle.style.bottom = Math.min(cur.y + 330 * s + 26, 980) + 'px';
+    initPhoneAudio();                // 手机喇叭音效链（隔绝玻璃发闷）
+    if (msg.tap) glassTap();         // 开口前敲一下玻璃
+    voice.volume = msg.vol ?? 0.9;   // 情绪音量：大礼拉满，深夜轻声
+    voice.src = msg.audio;
+    voice.play().catch(() => { if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'spoken' })); });
+    voice.onended = () => {
+      subtitle.textContent = '';
+      if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'spoken' }));   // 播完通知服务端接下一句
+    };
+  }
+}
+connect();
+</script>
+</body>
+</html>

@@ -69,6 +69,21 @@ coverage/
 /app/*.txt
 /app/third_party/**/android/.gradle/
 
+# pet-live runtime artifacts
+/pet-live/.env
+/pet-live/*.log
+/pet-live/*.err
+/pet-live/*.bin
+/pet-live/frame*.bin
+/pet-live/launcher-state.json
+/pet-live/regulars.json
+/pet-live/node_modules/
+# TTS temp audio (generated at runtime)
+/pet-live/audio/
+# scene probe snapshots
+/pet-live/probe.png
+/pet-live/scene-shot.png
+
 # Misc
 *.swp
 *.swo
