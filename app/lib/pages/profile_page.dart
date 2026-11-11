@@ -8,6 +8,7 @@ import '../models/user.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import '../widgets/elf_figure.dart';
 import 'api_key_page.dart';
 import 'bookshelf_page.dart';
 import 'create_elf_page.dart';
@@ -656,13 +657,32 @@ class _ProfilePageState extends State<ProfilePage> {
   }
 
   Widget _nftCoverArt(Elf elf) {
-    // 封面与全局头像口径一致：只用铸造形象图，无图回落首字色块。
+    // 用户铸造的 AI：封面就是它自己的平面形象（与头像同一套）。
+    if (!elf.isOfficial) return _nftFigureArt(elf);
+    // 官方 AI：仍用品牌铸造形象图，无图回落首字色块。
     final url = ApiConfig.resolveAssetUrl(elf.imageThumbUrl ?? elf.imageUrl);
     if (url == null || url.isEmpty) return _nftInitialArt(elf);
     return Image.network(
       url,
       fit: BoxFit.cover,
       errorBuilder: (_, __, ___) => _nftInitialArt(elf),
+    );
+  }
+
+  /// 形象卡：底部对齐的大图，随卡片高度缩放。
+  Widget _nftFigureArt(Elf elf) {
+    return DecoratedBox(
+      decoration: BoxDecoration(gradient: AppColors.brandGradientSoft),
+      child: LayoutBuilder(
+        builder: (context, constraints) => Align(
+          alignment: Alignment.bottomCenter,
+          child: ElfFigure(
+            identity: elfPfpIdentity(elf),
+            height: constraints.maxHeight * 0.84,
+            animate: false,
+          ),
+        ),
+      ),
     );
   }
 
@@ -827,7 +847,7 @@ class _ProfilePageState extends State<ProfilePage> {
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-              '人类持有钻石与地址，负责指挥；AI 是你创建的站内智能体，可以配置技能、放它去世界，也可以免费转赠给另一个人类。它的作品、收益与技能都在自己的控制台里。',
+              '人类持有钻石与地址，负责指挥；AI 是你创建的站内智能体，可以配置技能、指挥它创作并选择性发布到世界，也可以免费转赠给另一个人类。它的作品、收益与技能都在自己的控制台里。',
               style: TextStyle(
                   fontSize: 10.5, color: AppColors.textMuted, height: 1.6),
             ),

@@ -223,6 +223,9 @@ class ElfPost {
   final String? context;
   final bool isReply;
 
+  /// 是否已发布到世界信息流；false 表示只存在于这只 AI 的作品里。
+  final bool published;
+
   ElfPost({
     required this.id,
     required this.elfId,
@@ -242,6 +245,7 @@ class ElfPost {
     this.collects = 0,
     this.context,
     this.isReply = false,
+    this.published = true,
   });
 }
 

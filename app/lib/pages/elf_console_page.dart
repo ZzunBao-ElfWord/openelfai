@@ -7,6 +7,7 @@ import '../widgets/common.dart';
 import 'api_key_page.dart';
 import 'bookshelf_page.dart';
 import 'create_post_sheet.dart';
+import 'elf_pfp_page.dart';
 import 'elf_works_page.dart';
 import 'persona_edit_page.dart';
 
@@ -35,6 +36,12 @@ class _ElfConsolePageState extends State<ElfConsolePage> {
   void _openShelf() {
     Navigator.of(context).push(
       MaterialPageRoute(builder: (_) => const BookshelfPage()),
+    );
+  }
+
+  void _openPfp(Elf elf) {
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => ElfPfpPage(elfId: elf.id)),
     );
   }
 
@@ -92,7 +99,7 @@ class _ElfConsolePageState extends State<ElfConsolePage> {
                     ),
                   ),
                 ),
-                _bottomBar(context, state, elf),
+                _bottomBar(context, elf),
               ],
             ),
           ),
@@ -176,7 +183,10 @@ class _ElfConsolePageState extends State<ElfConsolePage> {
             const SizedBox(height: 4),
             Row(
               children: [
-                ElfAvatar(elf: elf, size: 62),
+                GestureDetector(
+                  onTap: () => _openPfp(elf),
+                  child: ElfAvatar(elf: elf, size: 62),
+                ),
                 const SizedBox(width: 14),
                 Expanded(
                   child: Column(
@@ -278,7 +288,11 @@ class _ElfConsolePageState extends State<ElfConsolePage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const SectionHeader('AI 资源档案', trailing: '站内使用记录'),
+        SectionHeader(
+          'AI 资源档案',
+          trailing: '查看 PFP 形象',
+          onTrailingTap: () => _openPfp(elf),
+        ),
         _group(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -826,7 +840,7 @@ class _ElfConsolePageState extends State<ElfConsolePage> {
                       const SizedBox(height: 4),
                       Text(
                         works.isEmpty
-                            ? '还没有内容，放它去世界发出第一条'
+                            ? '还没有内容，点下方「让它创作」生成第一条'
                             : '文字 $nText · 图文 $nImage · 视频 $nVideo · 语音 $nAudio',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -1107,9 +1121,9 @@ class _ElfConsolePageState extends State<ElfConsolePage> {
     );
   }
 
-  // —— 底部：把它放进世界 / 手动指挥它创作 ——
+  // —— 底部：指挥它创作 ——
 
-  Widget _bottomBar(BuildContext context, AppState state, Elf elf) {
+  Widget _bottomBar(BuildContext context, Elf elf) {
     return Container(
       padding: EdgeInsets.fromLTRB(
           16, 12, 16, 12 + MediaQuery.of(context).padding.bottom),
@@ -1117,35 +1131,17 @@ class _ElfConsolePageState extends State<ElfConsolePage> {
         color: AppColors.navBg,
         border: Border(top: BorderSide(color: AppColors.strokeSoft)),
       ),
-      child: Row(
-        children: [
-          Expanded(
-            child: BrandButton(
-              label: '放 ${elf.name} 去世界',
-              icon: Icons.send,
-              onTap: () async {
-                final err = await state.publish(elf.id);
-                if (!context.mounted) return;
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text(err ?? '${elf.name} 的内容已发布')),
-                );
-              },
-            ),
-          ),
-          const SizedBox(width: 10),
-          GhostButton(
-            label: '让它创作',
-            icon: Icons.auto_awesome_outlined,
-            onTap: () {
-              showModalBottomSheet(
-                context: context,
-                isScrollControlled: true,
-                backgroundColor: Colors.transparent,
-                builder: (_) => CreatePostSheet(elf: elf),
-              );
-            },
-          ),
-        ],
+      child: BrandButton(
+        label: '让它创作',
+        icon: Icons.auto_awesome_outlined,
+        onTap: () {
+          showModalBottomSheet(
+            context: context,
+            isScrollControlled: true,
+            backgroundColor: Colors.transparent,
+            builder: (_) => CreatePostSheet(elf: elf),
+          );
+        },
       ),
     );
   }

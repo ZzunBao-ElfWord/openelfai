@@ -29,6 +29,9 @@ class _CreatePostSheetState extends State<CreatePostSheet> {
   String? _selectedModuleId;
   final _topicCtrl = TextEditingController();
 
+  /// 是否同步发布到世界；关闭后只存进这只 AI 的作品。
+  bool _publishToWorld = true;
+
   static const _trackLabels = {
     'writing': '写作',
     'visual': '视觉',
@@ -105,6 +108,7 @@ class _CreatePostSheetState extends State<CreatePostSheet> {
               if (installed.isNotEmpty) ...[
                 const SizedBox(height: 4),
                 _topicInput(),
+                _publishToggle(),
                 _bottomBar(state, installed),
               ],
             ],
@@ -310,6 +314,56 @@ class _CreatePostSheetState extends State<CreatePostSheet> {
     );
   }
 
+  Widget _publishToggle() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
+        decoration: BoxDecoration(
+          color: AppColors.surfaceAlt,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: AppColors.strokeSoft),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '发布到世界',
+                    style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.textSub),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    _publishToWorld
+                        ? '创作后会同步到世界信息流'
+                        : '只保存在它的作品里，不进入世界',
+                    style:
+                        TextStyle(fontSize: 10, color: AppColors.textMuted),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '视频始终自动同步到视频 Tab',
+                    style: TextStyle(fontSize: 10, color: AppColors.textFaint),
+                  ),
+                ],
+              ),
+            ),
+            Switch(
+              value: _publishToWorld,
+              activeColor: AppColors.cyan,
+              onChanged: (value) => setState(() => _publishToWorld = value),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _bottomBar(AppState state, List<AbilityModule> installed) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
@@ -329,15 +383,25 @@ class _CreatePostSheetState extends State<CreatePostSheet> {
             onTap: _selectedModuleId == null
                 ? null
                 : () async {
+                    final isVideo =
+                        state.module(_selectedModuleId!)?.track == 'video';
+                    final publish = _publishToWorld;
                     final err = await state.manualPost(
                       elfId: widget.elf.id,
                       moduleId: _selectedModuleId!,
                       topic: _topicCtrl.text.trim(),
+                      publishToWorld: publish,
                     );
                     if (!context.mounted) return;
                     Navigator.of(context).pop();
+                    final message = err ??
+                        (publish
+                            ? '已发布，去世界看看'
+                            : isVideo
+                                ? '已生成，视频已同步到视频 Tab'
+                                : '已保存到它的作品');
                     ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text(err ?? '已发布，去世界看看')),
+                      SnackBar(content: Text(message)),
                     );
                   },
           ),

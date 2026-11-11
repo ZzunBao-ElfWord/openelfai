@@ -25,6 +25,23 @@ class ApiKeyPage extends StatefulWidget {
 }
 
 class _ApiKeyPageState extends State<ApiKeyPage> {
+  /// 对外接入信息：与开放平台文档保持同一口径（OpenAI 兼容）。
+  /// 外部工具通常直接填完整对话接口，这里按完整路径展示。
+  static const String _apiBaseUrl = 'https://api.openelfai.com/v1';
+  static const String _chatEndpoint = '$_apiBaseUrl/chat/completions';
+  static const String _sampleModel = 'deepseek/deepseek-chat';
+  static const String _curlSample = '''curl $_apiBaseUrl/chat/completions \\
+  -H "Authorization: Bearer oe-sk-xxxxxxxx" \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "model": "$_sampleModel",
+    "messages": [
+      {"role": "user", "content": "用一句话介绍 OpenElf"}
+    ],
+    "stream": false
+  }'
+''';
+
   MyKeyInfo? _info;
   bool _loading = true;
   String? _error;
@@ -33,6 +50,9 @@ class _ApiKeyPageState extends State<ApiKeyPage> {
   String? _revealed;
   bool _revealing = false;
   bool _resetting = false;
+
+  /// 「接入信息」默认收起，点标题展开。
+  bool _connectExpanded = false;
 
   @override
   void initState() {
@@ -137,6 +157,13 @@ class _ApiKeyPageState extends State<ApiKeyPage> {
     _snack('已复制 API Key');
   }
 
+  /// 复制接入信息（接口地址 / 模型名 / 调用示例）。
+  Future<void> _copyText(String label, String text) async {
+    await Clipboard.setData(ClipboardData(text: text));
+    if (!mounted) return;
+    _snack('$label已复制');
+  }
+
   Future<void> _confirmReset() async {
     if (_resetting) return;
     final confirmed = await showDialog<bool>(
@@ -232,6 +259,8 @@ class _ApiKeyPageState extends State<ApiKeyPage> {
                   _introCard(),
                   const SizedBox(height: 12),
                   _keyCard(info),
+                  const SizedBox(height: 12),
+                  _connectCard(),
                   const SizedBox(height: 12),
                   _balanceCard(info),
                   if (kIsWeb) const LegacyWebOrders(diamonds: false),
@@ -400,6 +429,159 @@ class _ApiKeyPageState extends State<ApiKeyPage> {
             '${revoked ? ' · 已禁用于 ${_fmtTime(info.revokedAt)}' : ''}',
             style: TextStyle(fontSize: 10, color: AppColors.textFaint),
           ),
+        ],
+      ),
+    );
+  }
+
+  Widget _connectCard() {
+    return _card(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          InkWell(
+            onTap: () =>
+                setState(() => _connectExpanded = !_connectExpanded),
+            borderRadius: BorderRadius.circular(8),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 2),
+              child: Row(
+                children: [
+                  Icon(Icons.terminal, size: 14, color: AppColors.cyan),
+                  const SizedBox(width: 6),
+                  Text(
+                    '接入信息',
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.cyan,
+                    ),
+                  ),
+                  const Spacer(),
+                  Text(
+                    _connectExpanded ? '收起' : '展开',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      color: AppColors.textMuted,
+                    ),
+                  ),
+                  AnimatedRotation(
+                    turns: _connectExpanded ? 0.5 : 0,
+                    duration: const Duration(milliseconds: 180),
+                    child: Icon(
+                      Icons.keyboard_arrow_down,
+                      size: 17,
+                      color: AppColors.textMuted,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          AnimatedSize(
+            duration: const Duration(milliseconds: 200),
+            curve: Curves.easeOut,
+            alignment: Alignment.topCenter,
+            child: _connectExpanded
+                ? Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _copyRow('接口地址', _chatEndpoint),
+                        const SizedBox(height: 8),
+                        _copyRow('模型名', _sampleModel),
+                        const SizedBox(height: 8),
+                        _codeBlock(),
+                      ],
+                    ),
+                  )
+                : const SizedBox(width: double.infinity),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 单行可复制信息：标签 + 值 + 复制。
+  Widget _copyRow(String label, String value) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(12, 7, 6, 7),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceAlt,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label,
+                  style: TextStyle(fontSize: 9.5, color: AppColors.textFaint),
+                ),
+                const SizedBox(height: 2),
+                SelectableText(
+                  value,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontFamily: 'monospace',
+                    letterSpacing: 0.3,
+                    height: 1.4,
+                    color: AppColors.textSub,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          TextButton(
+            onPressed: () => _copyText(label, value),
+            style: _textButtonStyle,
+            child: const Text('复制'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 调用示例：整段 curl 一键复制。
+  Widget _codeBlock() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(12, 7, 6, 4),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceAlt,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Text(
+                '调用示例',
+                style: TextStyle(fontSize: 9.5, color: AppColors.textFaint),
+              ),
+              const Spacer(),
+              TextButton(
+                onPressed: () => _copyText('调用示例', _curlSample.trimRight()),
+                style: _textButtonStyle,
+                child: const Text('复制'),
+              ),
+            ],
+          ),
+          SelectableText(
+            _curlSample,
+            style: TextStyle(
+              fontSize: 11,
+              fontFamily: 'monospace',
+              height: 1.55,
+              color: AppColors.textSub,
+            ),
+          ),
+          const SizedBox(height: 6),
         ],
       ),
     );

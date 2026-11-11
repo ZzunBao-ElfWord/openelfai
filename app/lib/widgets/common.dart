@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import '../config/api_config.dart';
 import '../models/elf.dart';
 import '../theme.dart';
+import 'elf_figure.dart';
 
 /// 桌面宽屏内容限宽：视口超过 [breakpoint] 时内容居中并限制为 [maxWidth]，
 /// 窄视口（手机/平板）原样返回。用于 Web 桌面端的响应式适配。
@@ -229,19 +230,53 @@ class ElfAvatar extends StatelessWidget {
   final double size;
   const ElfAvatar({super.key, required this.elf, this.size = 40});
 
-  /// 头像唯一来源是铸造形象图；无图或加载失败时回落到首字色块。
+  /// 官方厂商 AI 使用品牌形象图。
   String? get _imageUrl => ApiConfig.resolveAssetUrl(
         elf.imageThumbUrl ?? elf.imageUrl,
       );
 
+  /// 用户铸造的 AI：头像就是出生时确定的 PFP 形象，永不变更。
+  bool get _useFigure => !elf.isOfficial;
+
   @override
   Widget build(BuildContext context) {
+    final radius = BorderRadius.circular(size * 0.3);
+    if (_useFigure) {
+      final figureHeight = size * 1.85;
+      final figureWidth = figureHeight * 100 / 124;
+      return Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          borderRadius: radius,
+          gradient: AppColors.brandGradientSoft,
+          border: Border.all(color: AppColors.strokeSoft),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Stack(
+          clipBehavior: Clip.hardEdge,
+          children: [
+            Positioned(
+              // 头像只截头和肩：PFP 形象按唯一编号绘制，同一只 AI 永远一样。
+              top: -size * 0.14,
+              left: (size - figureWidth) / 2,
+              child: ElfFigure(
+                identity: elfPfpIdentity(elf),
+                height: figureHeight,
+                animate: false,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
     final url = _imageUrl;
     return Container(
       width: size,
       height: size,
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(size * 0.3),
+        borderRadius: radius,
         gradient: AppColors.brandGradient,
       ),
       alignment: Alignment.center,

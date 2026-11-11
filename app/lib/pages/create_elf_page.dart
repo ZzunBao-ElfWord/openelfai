@@ -13,6 +13,7 @@ import '../services/platform_api.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import '../widgets/elf_figure.dart';
 import 'identity_verify_page.dart';
 import 'login_page.dart';
 import 'wallet_page.dart';
@@ -1304,6 +1305,8 @@ class _CreateElfPageState extends State<CreateElfPage> {
             ],
           ),
         const SizedBox(height: 14),
+        _flatFigureCard(),
+        const SizedBox(height: 14),
         Text(
           generated
               ? '形象已生成并锁定组合。形象生成免费，下一步铸造才会扣除钻石。'
@@ -1318,6 +1321,49 @@ class _CreateElfPageState extends State<CreateElfPage> {
             style: TextStyle(fontSize: 10.5, color: AppColors.warn),
           ),
       ],
+    );
+  }
+
+  /// 预生成形象：铸造前按名称给一版草案，铸造后绑定唯一编号成为正式 PFP。
+  Widget _flatFigureCard() {
+    final name = _nameCtrl.text.trim();
+    final identity = elfFigureIdentity(name);
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(18),
+        color: AppColors.surfaceAlt,
+        border: Border.all(color: AppColors.strokeSoft),
+      ),
+      child: Row(
+        children: [
+          ElfFigure(identity: identity, height: 92),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('预生成形象',
+                    style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.text)),
+                const SizedBox(height: 5),
+                Text(
+                  name.isEmpty
+                      ? '名称会决定这只 AI 的样子，填好名称后自动生成。'
+                      : '已按「$name」预生成。铸造成功后，它会绑定这只 AI 的唯一编号，成为固定的 PFP 形象，并在所有展示位复用。',
+                  style: TextStyle(
+                      fontSize: 10.5,
+                      height: 1.6,
+                      color: AppColors.textMuted),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 

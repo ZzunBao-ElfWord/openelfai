@@ -10,6 +10,7 @@ import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/share_card.dart';
 import '../widgets/content_safety.dart';
+import '../widgets/chat_pet.dart';
 import 'api_key_page.dart';
 import 'elf_console_page.dart';
 import 'login_page.dart';
@@ -133,21 +134,34 @@ class _ElfChatPageState extends State<ElfChatPage> {
             children: [
               _header(elf),
               Expanded(
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () => FocusScope.of(context).unfocus(),
-                  child: ListView.builder(
-                    controller: _scroll,
-                    reverse: true,
-                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-                    itemCount: msgs.length + (_sending ? 1 : 0),
-                    itemBuilder: (context, i) {
-                      // reverse 列表：i=0 是最底部；等待回复时占位在最下方。
-                      if (_sending && i == 0) return _typingBubble();
-                      final index = _sending ? i - 1 : i;
-                      return _message(msgs[msgs.length - 1 - index]);
-                    },
-                  ),
+                child: Stack(
+                  children: [
+                    Positioned.fill(
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => FocusScope.of(context).unfocus(),
+                        child: ListView.builder(
+                          controller: _scroll,
+                          reverse: true,
+                          // 底部留出桌宠高度，避免最新消息被常驻形象压住。
+                          padding: const EdgeInsets.fromLTRB(16, 8, 16, 104),
+                          itemCount: msgs.length + (_sending ? 1 : 0),
+                          itemBuilder: (context, i) {
+                            // reverse 列表：i=0 是最底部；等待回复时占位在最下方。
+                            if (_sending && i == 0) return _typingBubble();
+                            final index = _sending ? i - 1 : i;
+                            return _message(msgs[msgs.length - 1 - index]);
+                          },
+                        ),
+                      ),
+                    ),
+                    // 这只 AI 的常驻形象：随对话状态给反馈，长按可换装。
+                    Positioned(
+                      right: 8,
+                      bottom: 2,
+                      child: ChatPet(elf: elf, thinking: _sending),
+                    ),
+                  ],
                 ),
               ),
               _bottomBar(elf),

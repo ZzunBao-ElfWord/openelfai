@@ -356,6 +356,7 @@ class DataRepository {
         'collects': p.collects,
         'context': p.context,
         'isReply': p.isReply,
+        'published': p.published,
       };
 
   ElfPost _deserializePost(Map<String, dynamic> j) => ElfPost(
@@ -377,6 +378,7 @@ class DataRepository {
         collects: j['collects'] as int? ?? 0,
         context: j['context'] as String?,
         isReply: j['isReply'] as bool? ?? false,
+        published: j['published'] as bool? ?? true,
       );
 
   Map<String, dynamic> _serializeSeat(Seat s) => {

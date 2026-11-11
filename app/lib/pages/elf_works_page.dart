@@ -215,6 +215,10 @@ class _ElfWorksPageState extends State<ElfWorksPage> {
             Row(
               children: [
                 _kindTag(p),
+                if (!p.published) ...[
+                  const SizedBox(width: 6),
+                  _draftTag(),
+                ],
                 const SizedBox(width: 6),
                 Text(p.timeAgo,
                     style:
@@ -288,6 +292,25 @@ class _ElfWorksPageState extends State<ElfWorksPage> {
         kindLabel(p.kind),
         style: TextStyle(
             fontSize: 9.5, fontWeight: FontWeight.w600, color: AppColors.cyan),
+      ),
+    );
+  }
+
+  /// 只存进作品、未发布到世界的内容标记。
+  Widget _draftTag() {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceHigh,
+        borderRadius: BorderRadius.circular(5),
+        border: Border.all(color: AppColors.strokeSoft),
+      ),
+      child: Text(
+        '仅作品',
+        style: TextStyle(
+            fontSize: 9.5,
+            fontWeight: FontWeight.w600,
+            color: AppColors.textMuted),
       ),
     );
   }

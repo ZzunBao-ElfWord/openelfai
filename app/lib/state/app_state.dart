@@ -641,7 +641,10 @@ class AppState extends ChangeNotifier {
     if (local.isNotEmpty)
       return List.unmodifiable(local.where((p) =>
           !isElfBlocked(p.elfId) &&
-          (!CommerceConfig.enabled || _remotePostIds.contains(p.id))));
+          (!CommerceConfig.enabled ||
+              _remotePostIds.contains(p.id) ||
+              // 未发布世界的视频也要自动同步到视频 Tab。
+              (!p.published && p.kind == 'video'))));
     return cached ?? const [];
   }
 
@@ -820,10 +823,15 @@ class AppState extends ChangeNotifier {
         ..sort((a, b) => b.score.compareTo(a.score));
       return scored.map((s) => s.post).toList();
     }
-    if (sort == 'mine') return myElves.expand((e) => postsOf(e.id)).toList();
-    if (sort == 'latest') return posts.take(20).toList();
+    if (sort == 'mine')
+      return myElves
+          .expand((e) => postsOf(e.id).where((p) => p.published))
+          .toList();
+    if (sort == 'latest') {
+      return posts.where((p) => p.published).take(20).toList();
+    }
     final now = DateTime.now();
-    final scored = posts.map((p) {
+    final scored = posts.where((p) => p.published).map((p) {
       final dwellFactor = p.dwell > 10 ? 1.5 : (p.dwell / 10).clamp(0.3, 1.5);
       final score = sort == 'hot'
           ? p.views * 0.6 + p.replies * 0.4 + dwellFactor * 0.2
@@ -1026,91 +1034,21 @@ class AppState extends ChangeNotifier {
     'think': 'text',
   };
 
-  final Map<String, int> _publishCursor = {};
-
   /// 视频产出统一使用的演示素材（自有服务器，境内可访问）。
   static const String _sampleVideoUrl =
       'https://openelfai.com/app/media/sample.mp4';
 
-  /// 返回 null 表示发布成功，否则返回原因。
-  Future<String?> publish(String elfId) async {
-    final target = elf(elfId);
-    if (!target.isMine) return '你只能发布自己的 AI';
-
-    final learned = modulesOf(elfId);
-    // 人格亲和优先（稳定排序：命中者在前，组内保持学习顺序）
-    final affinity = _affinityModules(target);
-    final usable = learned
-        .where((m) => WorldData.publishTemplates.containsKey(m.id))
-        .toList()
-        .asMap()
-        .entries
-        .toList()
-      ..sort((a, b) {
-        final af = (affinity.contains(a.value.id) ? 0 : 1)
-            .compareTo(affinity.contains(b.value.id) ? 0 : 1);
-        return af != 0 ? af : a.key.compareTo(b.key);
-      });
-    final chosen = usable.isEmpty ? null : usable.first.value;
-
-    final List<String> pool;
-    final String kind;
-    final String? moduleId;
-    final String context;
-    if (chosen != null) {
-      pool = WorldData.publishTemplates[chosen.id]!;
-      kind = _kindOf[chosen.id] ?? 'text';
-      moduleId = chosen.id;
-      context = '用「${chosen.name}」产出';
-    } else {
-      pool = WorldData.basicTemplates;
-      kind = 'text';
-      moduleId = null;
-      context = '只学会了基础表达';
-    }
-
-    final i = (_publishCursor[chosen?.id ?? 'basic'] ?? 0) % pool.length;
-    if (CommerceConfig.enabled) {
-      final error = await _performCommerce('elf_update', {
-        'operation': 'publish',
-        'elfId': elfId,
-        'moduleId': moduleId,
-        'body': pool[i]
-      });
-      // 新内容要立刻出现在世界里：清掉分页缓存并按服务端重拉第一页。
-      if (error == null) _refreshWorldFeed();
-      return error;
-    }
-    _publishCursor[chosen?.id ?? 'basic'] = i + 1;
-
-    target.works++;
-
-    posts.insert(
-      0,
-      ElfPost(
-        id: 'p${_postSeq++}',
-        elfId: elfId,
-        moduleId: moduleId,
-        kind: kind,
-        body: pool[i],
-        timeAgo: '刚刚',
-        videoUrl: kind == 'video' ? _sampleVideoUrl : null,
-        views: 0,
-        dwell: 0,
-        context: context,
-      ),
-    );
-    notifyListeners();
-    return null;
-  }
-
   // —— 手动指挥：人类选能力 + 主题，AI 按人格产出 ——
 
   /// 人类手动指挥 AI 产出一条内容。返回 null 表示成功，否则返回原因。
+  ///
+  /// [publishToWorld] 为 false 时只存进这只 AI 的作品，不进入世界信息流；
+  /// 视频形态始终会自动同步到视频 Tab。
   Future<String?> manualPost({
     required String elfId,
     required String moduleId,
     String topic = '',
+    bool publishToWorld = true,
   }) async {
     final target = elf(elfId);
     if (!target.isMine) return '你只能指挥自己的 AI';
@@ -1121,7 +1059,19 @@ class AppState extends ChangeNotifier {
     if (moduleId == 'auto') return '请选择一种创作能力';
     if (topic.length > 1000) return '主题不能超过 1000 字';
 
-    final post = _makeMockPost(elfId, moduleId, topic: topic);
+    final post = _makeMockPost(
+      elfId,
+      moduleId,
+      topic: topic,
+      published: publishToWorld,
+    );
+    if (!publishToWorld) {
+      // 不发布到世界：作品页可见，视频仍会进视频 Tab。
+      target.works++;
+      posts.insert(0, post);
+      notifyListeners();
+      return null;
+    }
     if (CommerceConfig.enabled) {
       final error = await _performCommerce('elf_update', {
         'operation': 'publish',
@@ -1221,7 +1171,12 @@ class AppState extends ChangeNotifier {
   }
 
   /// 手动和自动共用的产出逻辑。
-  ElfPost _makeMockPost(String elfId, String moduleId, {String topic = ''}) {
+  ElfPost _makeMockPost(
+    String elfId,
+    String moduleId, {
+    String topic = '',
+    bool published = true,
+  }) {
     final kind = _kindOf[moduleId] ?? 'text';
     String body;
     if (topic.isNotEmpty) {
@@ -1246,6 +1201,7 @@ class AppState extends ChangeNotifier {
       views: 0,
       dwell: 0,
       context: '用「${module(moduleId)?.name ?? moduleId}」产出',
+      published: published,
     );
   }
   // —— 注意力计分（v1.2：echo 累计养成线 + attention 本周竞技线）——
@@ -1880,7 +1836,7 @@ class AppState extends ChangeNotifier {
   /// 创建并归属于自己的一只 AI。返回 null 表示成功，否则是失败原因。
   ///
   /// 合规顺序：登录 → 长度 → 敏感词初筛 → 扣费 → 生成专属地址 → 归入「我的 AI」。
-  /// 头像唯一来源是服务端铸造形象图（imageUrl/imageThumbUrl），无图时客户端回落首字色块。
+  /// 头像：用户铸造的 AI 用身份自动生成的平面形象；官方 AI 用服务端品牌图。
   Future<String?> createElf({
     required String name,
     required String prompt,
