@@ -7,3 +7,4 @@
 - 支付密钥、环境文件、数据库及正式包不因普通代码合并而自动替换。
 - 最新打包规则：保留已交付APK/IPA，不改名、不重打旧包。下一包显示1.0.4（Build 22），之后Build逐次增加至99；1.0.4（99）之后为1.0.5（1），不再按20次滚动。两端源码版本保持一致，但只在用户要求时生成对应平台安装包。
 - 安卓原生versionCode必须高于已交付最大值22；下一包显示Build22但内部versionCode=23。当前迁移公式为(patch-4)*99+displayBuild+1，不能把显示build直接当原生升级号。
+- 每次交付 Android APK，读取产物的实际 versionName，按 `Openelf_Android_<versionName>.apk` 命名（例如 `Openelf_Android_1.0.4.apk`），存放在 `/Users/a1234/Desktop/Openelf打包/安卓/`。同名已交付包移入以其原 Build 标识的归档子目录并保留文件原名，再放入新版。交付前核对包名、版本和正式签名。

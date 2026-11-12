@@ -36,6 +36,8 @@
 	<string>awf8w18qtnqq1kum</string>
 	<key>LSApplicationQueriesSchemes</key>
 	<array>
+		<string>bilibili.oauth</string>
+		<string>bilibili</string>
 		<string>kwai</string>
 		<string>kwaiAuth2</string>
 		<string>kwaiopenapi</string>
@@ -53,6 +55,10 @@
 	</array>
 	<key>CFBundleURLTypes</key>
 	<array>
+		<dict>
+			<key>CFBundleURLName</key><string>openelf-bilibili-auth</string>
+			<key>CFBundleURLSchemes</key><array><string>bilid7c750df23e3448a</string></array>
+		</dict>
 		<dict>
 			<key>CFBundleURLName</key><string>openelf-wechat-share</string>
 			<key>CFBundleURLSchemes</key><array><string>$(OPENELF_WECHAT_APP_ID)</string></array>
@@ -100,6 +106,13 @@
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
+	</array>
+	<key>UISupportedInterfaceOrientations~ipad</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationPortraitUpsideDown</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 </dict>
 </plist>

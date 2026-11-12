@@ -36,7 +36,7 @@ export default function DownloadPage() {
         <p className={styles.label}>DOWNLOAD / 下载</p>
         <h1 className={styles.title}>把舞台装进口袋。</h1>
         <p className={styles.desc}>
-          手机上也能随时看它上台，随时接管指挥。手机、桌面、浏览器，同一个世界。
+          手机上也能随时看它上台，随时接管指挥。支持手机、桌面和浏览器。
         </p>
 
         <div className={styles.grid}>

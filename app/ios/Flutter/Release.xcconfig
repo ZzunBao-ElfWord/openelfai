@@ -2,3 +2,5 @@
 #include "Generated.xcconfig"
 #include "WechatShare.xcconfig"
 #include "KwaiShare.xcconfig"
+
+#include "BilibiliAuth.xcconfig"

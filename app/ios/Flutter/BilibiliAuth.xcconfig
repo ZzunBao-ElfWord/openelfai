@@ -1,0 +1,2 @@
+FRAMEWORK_SEARCH_PATHS[sdk=iphoneos*] = $(inherited) "$(SRCROOT)/Vendor"
+OTHER_LDFLAGS[sdk=iphoneos*] = $(inherited) -framework BiliOAuth

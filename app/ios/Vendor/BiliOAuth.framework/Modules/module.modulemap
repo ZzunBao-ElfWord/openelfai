@@ -1,0 +1,8 @@
+framework module BiliOAuth {
+  umbrella header "BiliOAuth.h"
+  export *
+  module * { export * }
+  link framework "CoreGraphics"
+  link framework "UIKit"
+  link framework "WebKit"
+}

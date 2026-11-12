@@ -82,5 +82,6 @@ flutter {
 }
 
 dependencies {
+    implementation(files("libs/bilibili-accountoauth-2.0.0.0.aar"))
     implementation("com.alipay.sdk:alipaysdk-android:15.8.42")
 }

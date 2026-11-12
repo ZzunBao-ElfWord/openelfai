@@ -1569,6 +1569,11 @@ async function buildApp(options = {}) {
   // 生成器作品的 App 端只读接口：发现页画廊（公开）+ 我的作品（登录态）。
   // 与连接器开关解耦：即使生成入口关闭，已有作品仍可浏览。
   require('./generator/routes').registerGeneratorRoutes(app, { db, authenticate });
+  require('./bilibili_routes').registerBilibiliRoutes(app, {
+    authenticate,
+    clientId: process.env.BILIBILI_CLIENT_ID,
+    appSecret: process.env.BILIBILI_APP_SECRET,
+  });
 
   app.get('/api/v1/platform/console/overview', async (request) => {
     const { user } = await authenticate(request);

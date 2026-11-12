@@ -2,9 +2,15 @@ import Flutter
 import UIKit
 import StoreKit
 import Photos
+#if !targetEnvironment(simulator)
+import BiliOAuth
+#endif
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
+  static var bilibiliAuthorization: FlutterResult?
+  private static var bilibiliAuthorizationGeneration = UUID()
+
   override func application(
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
@@ -14,6 +20,36 @@ import Photos
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "OpenElfBilibili") {
+      let channel = FlutterMethodChannel(name: "openelf/bilibili", binaryMessenger: registrar.messenger())
+      channel.setMethodCallHandler { call, result in
+        #if targetEnvironment(simulator)
+        if call.method == "available" { result(false); return }
+        result(FlutterError(code: "BILIBILI_DEVICE_REQUIRED", message: "请在 iPhone 真机上授权 B 站", details: nil))
+        #else
+        if call.method == "available" { result(true); return }
+        guard call.method == "authorize" else { result(FlutterMethodNotImplemented); return }
+        guard AppDelegate.bilibiliAuthorization == nil else {
+          result(FlutterError(code: "BILIBILI_AUTH_BUSY", message: "B站授权正在进行", details: nil))
+          return
+        }
+        guard BiliOAuth.registerClient("d7c750df23e3448a", universalLink: nil) else {
+          result(FlutterError(code: "BILIBILI_AUTH_FAILED", message: "无法初始化B站授权", details: nil))
+          return
+        }
+        let generation = UUID()
+        AppDelegate.bilibiliAuthorizationGeneration = generation
+        AppDelegate.bilibiliAuthorization = result
+        BiliOAuth.authorize()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 180) {
+          guard let pending = AppDelegate.bilibiliAuthorization,
+                AppDelegate.bilibiliAuthorizationGeneration == generation else { return }
+          AppDelegate.bilibiliAuthorization = nil
+          pending(nil)
+        }
+        #endif
+      }
+    }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "OpenElfPoster") {
       let channel = FlutterMethodChannel(name: "openelf/poster", binaryMessenger: registrar.messenger())
       var saving = false

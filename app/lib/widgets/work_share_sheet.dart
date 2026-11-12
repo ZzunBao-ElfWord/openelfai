@@ -10,12 +10,15 @@ import 'package:openelf_douyin_share/openelf_douyin_share.dart';
 import '../models/elf.dart';
 import '../services/stage_bind_service.dart';
 import '../sharing/work_material.dart';
+import '../services/platform_api.dart';
+import 'bilibili_submission_dialog.dart';
 
 enum WorkShareAction {
   douyin,
   kuaishou,
   wechat,
   bilibili,
+  bilibiliSubmission,
   workbuddy,
   system,
   copy
@@ -36,12 +39,37 @@ class WorkShareHelper {
       final action = await showModalBottomSheet<WorkShareAction>(
           context: context,
           isScrollControlled: true,
-          builder: (ctx) => const WorkShareSheet());
+          builder: (ctx) => WorkShareSheet(canSubmitVideo: post.kind == 'video'));
       if (action == null || !context.mounted) return;
       if (action == WorkShareAction.copy) {
         await Clipboard.setData(
             ClipboardData(text: WorkMaterialLoader.caption(post)));
         if (context.mounted) _message(context, '作品全文已复制');
+        return;
+      }
+      if (action == WorkShareAction.bilibiliSubmission) {
+        final available = await BilibiliSubmissionDialog.channel.invokeMethod<bool>('available');
+        if (!context.mounted) return;
+        if (available != true) {
+          _message(context, '请在 iPhone 真机上授权并投稿');
+          return;
+        }
+        final enabled = await PlatformApi.instance.bilibiliSubmissionEnabled();
+        if (!context.mounted) return;
+        if (!enabled) {
+          _message(context, 'B站投稿服务暂未启用');
+          return;
+        }
+        final material = await _loadWithProgress(context, client, post);
+        if (!context.mounted || material?.bytes == null) return;
+        await showDialog<void>(
+          context: context,
+          barrierDismissible: false,
+          builder: (_) => BilibiliSubmissionDialog(
+            video: material!.bytes!,
+            description: post.body,
+          ),
+        );
         return;
       }
       final douyin = action == WorkShareAction.douyin;
@@ -137,6 +165,8 @@ class WorkShareHelper {
               name: material.filename, mimeType: material.mime)
         ], text: material.text, sharePositionOrigin: origin);
       }
+    } on PlatformApiException catch (error) {
+      if (context.mounted) _message(context, error.message);
     } on FormatException catch (error) {
       if (context.mounted) _message(context, error.message);
     } catch (_) {
@@ -246,7 +276,8 @@ class WorkShareHelper {
 }
 
 class WorkShareSheet extends StatelessWidget {
-  const WorkShareSheet({super.key});
+  const WorkShareSheet({super.key, this.canSubmitVideo = false});
+  final bool canSubmitVideo;
 
   List<(WorkShareAction, String, String)> get _items {
     const platforms = [
@@ -258,6 +289,10 @@ class WorkShareSheet extends StatelessWidget {
     bool preferred(WorkShareAction action) =>
         StageBindService.instance.isBound(StagePlatform.byId(action.name)!);
     return [
+      if (canSubmitVideo && !kIsWeb &&
+          (defaultTargetPlatform == TargetPlatform.iOS ||
+           defaultTargetPlatform == TargetPlatform.android))
+        (WorkShareAction.bilibiliSubmission, '投稿到哔哩哔哩', '授权账号后提交视频稿件'),
       ...platforms.where((item) => preferred(item.$1)),
       ...platforms.where((item) => !preferred(item.$1)),
       (WorkShareAction.workbuddy, 'WorkBuddy', '通过系统分享自行选择'),

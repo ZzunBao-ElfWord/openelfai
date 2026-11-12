@@ -10,16 +10,55 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import com.alipay.sdk.app.EnvUtils
 import com.alipay.sdk.app.PayTask
+import com.bilibili.lib.accountoauth.OAuthManager
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : FlutterActivity() {
     private val paying = AtomicBoolean(false)
     private var posterSaver: PosterSaver? = null
+    private var bilibiliAuth: OAuthManager? = null
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        posterSaver?.handleActivityResult(requestCode, resultCode, data)
+        bilibiliAuth?.onActivityResult(requestCode, resultCode, data)
+    }
+
+    override fun onDestroy() {
+        bilibiliAuth?.finish()
+        super.onDestroy()
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         posterSaver = PosterSaver(this, flutterEngine.dartExecutor.binaryMessenger)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "openelf/bilibili").setMethodCallHandler { call, result ->
+            when {
+                call.method == "available" -> result.success(true)
+                call.method != "authorize" -> result.notImplemented()
+                bilibiliAuth != null -> result.error("BILIBILI_AUTH_BUSY", "B站授权正在进行", null)
+                else -> {
+                    val manager = OAuthManager(this, "d7c750df23e3448a", packageName)
+                    bilibiliAuth = manager
+                    manager.setOAuthCallback(object : OAuthManager.IOauthCallback {
+                        override fun onGetCode(code: String?, msg: String?) {
+                            if (bilibiliAuth !== manager) return
+                            bilibiliAuth = null
+                            manager.finish()
+                            result.success(code?.takeIf { it.isNotBlank() })
+                        }
+                    })
+                    try {
+                        manager.startOauth()
+                    } catch (_: Exception) {
+                        bilibiliAuth = null
+                        manager.finish()
+                        result.error("BILIBILI_AUTH_FAILED", "无法打开B站授权", null)
+                    }
+                }
+            }
+        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "openelf/alipay").setMethodCallHandler { call, result ->
             if (call.method != "pay") {
                 result.notImplemented()
@@ -130,10 +169,5 @@ class MainActivity : FlutterActivity() {
         } catch (_: Exception) {
             "error"
         }
-    }
-
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        posterSaver?.handleActivityResult(requestCode, resultCode, data)
     }
 }

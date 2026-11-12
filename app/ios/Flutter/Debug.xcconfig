@@ -2,3 +2,7 @@
 #include "Generated.xcconfig"
 #include "WechatShare.xcconfig"
 #include "KwaiShare.xcconfig"
+// [SIM-ONLY] 清掉 Generated.xcconfig 排除的模拟器 arm64
+EXCLUDED_ARCHS[sdk=iphonesimulator*] =
+
+#include "BilibiliAuth.xcconfig"

@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:http_parser/http_parser.dart';
 
 import '../auth/remote_auth_repository.dart';
 import '../config/api_config.dart';
@@ -955,6 +956,67 @@ class PlatformApi {
       '${ApiConfig.generatorMinePath}?limit=$limit&offset=$offset',
     );
     return GeneratorWorkPage.fromJson(body);
+  }
+
+  Future<bool> bilibiliSubmissionEnabled() async {
+    final result = await _request('GET', '/api/v1/bilibili/status');
+    return result['enabled'] == true;
+  }
+
+  Future<Map<String, dynamic>> authorizeBilibili(String code) =>
+      _request('POST', '/api/v1/bilibili/authorize', body: {'code': code});
+
+  Future<String> bilibiliSubmissionStatus(String sessionId) async {
+    final result = await _request('POST', '/api/v1/bilibili/submission-status',
+        body: {'sessionId': sessionId});
+    return result['status'] as String? ?? 'B站暂未返回审核状态';
+  }
+
+  Future<String> submitBilibili({
+    required String sessionId,
+    required String title,
+    required String description,
+    required int category,
+    required String tags,
+    required Uint8List video,
+    required Uint8List cover,
+    required bool pngCover,
+  }) async {
+    final token = await RemoteAuthRepository.instance.accessToken;
+    if (token == null || token.isEmpty) {
+      throw const PlatformApiException('UNAUTHORIZED', '请先登录');
+    }
+    final request = http.MultipartRequest(
+      'POST', Uri.parse('${ApiConfig.baseUrl}/api/v1/bilibili/submissions'),
+    )
+      ..headers['Authorization'] = 'Bearer $token'
+      ..headers['X-OpenElf-Bilibili-Session'] = sessionId
+      ..fields.addAll({
+        'title': title,
+        'description': description,
+        'tid': category.toString(),
+        'tags': tags,
+      })
+      ..files.add(http.MultipartFile.fromBytes('video', video, filename: 'openelf.mp4'))
+      ..files.add(http.MultipartFile.fromBytes(
+        'cover', cover,
+        filename: pngCover ? 'cover.png' : 'cover.jpg',
+        contentType: MediaType('image', pngCover ? 'png' : 'jpeg'),
+      ));
+    final http.Response response;
+    try {
+      response = await _client.send(request).then(http.Response.fromStream)
+          .timeout(const Duration(minutes: 4));
+    } on TimeoutException {
+      throw const PlatformApiException('BILIBILI_UNKNOWN', '未收到投稿结果，请在B站创作中心核对');
+    } on http.ClientException {
+      throw const PlatformApiException('BILIBILI_UNKNOWN', '连接中断，请在B站创作中心核对');
+    }
+    final id = _decode(response)['resourceId'];
+    if (id is! String || id.isEmpty) {
+      throw const PlatformApiException('BILIBILI_UNKNOWN', '未收到稿件编号，请在B站创作中心核对');
+    }
+    return id;
   }
 
   // —— HTTP ——

@@ -1,0 +1,61 @@
+PODS:
+  - DouyinOpenSDK (4.2.5)
+  - Flutter (1.0.0)
+  - flutter_secure_storage (6.0.0):
+    - Flutter
+  - KwaiSDK (3.7.3)
+  - openelf_ali_captcha (1.0.0):
+    - Flutter
+  - openelf_douyin_share (1.0.0):
+    - DouyinOpenSDK (= 4.2.5)
+    - Flutter
+  - openelf_kwai_share (1.0.0):
+    - Flutter
+    - KwaiSDK (= 3.7.3)
+  - openelf_wechat_share (1.0.0):
+    - Flutter
+    - WechatOpenSDK (= 2.0.9)
+  - WechatOpenSDK (2.0.9)
+
+DEPENDENCIES:
+  - Flutter (from `Flutter`)
+  - flutter_secure_storage (from `.symlinks/plugins/flutter_secure_storage/ios`)
+  - openelf_ali_captcha (from `.symlinks/plugins/openelf_ali_captcha/ios`)
+  - openelf_douyin_share (from `.symlinks/plugins/openelf_douyin_share/ios`)
+  - openelf_kwai_share (from `.symlinks/plugins/openelf_kwai_share/ios`)
+  - openelf_wechat_share (from `.symlinks/plugins/openelf_wechat_share/ios`)
+
+SPEC REPOS:
+  trunk:
+    - DouyinOpenSDK
+    - KwaiSDK
+    - WechatOpenSDK
+
+EXTERNAL SOURCES:
+  Flutter:
+    :path: Flutter
+  flutter_secure_storage:
+    :path: ".symlinks/plugins/flutter_secure_storage/ios"
+  openelf_ali_captcha:
+    :path: ".symlinks/plugins/openelf_ali_captcha/ios"
+  openelf_douyin_share:
+    :path: ".symlinks/plugins/openelf_douyin_share/ios"
+  openelf_kwai_share:
+    :path: ".symlinks/plugins/openelf_kwai_share/ios"
+  openelf_wechat_share:
+    :path: ".symlinks/plugins/openelf_wechat_share/ios"
+
+SPEC CHECKSUMS:
+  DouyinOpenSDK: f7ef5783f185e612dd957d8e231cc4972f965190
+  Flutter: 71a624a5bc0c04062bf19101d501e466baf2fb47
+  flutter_secure_storage: d33dac7ae2ea08509be337e775f6b59f1ff45f12
+  KwaiSDK: eae60572ed3581654e826107b88e88e247485ab9
+  openelf_ali_captcha: 49bae9749996e9d3f7cd7af87c700f7496c93a19
+  openelf_douyin_share: 279103763a6e56b15234238075c41d2f0bc81e12
+  openelf_kwai_share: 49e921c654767ac6f2ea3a901703fcb3baf5863b
+  openelf_wechat_share: 63abadb38d3efffe18f22689503aa8732d7086ce
+  WechatOpenSDK: e2833cc089994f7af91d1cd3fa64ae55a54c455a
+
+PODFILE CHECKSUM: 9c012cb3c297384d01f5127226ddb4ea01c42b3e
+
+COCOAPODS: 1.10.2
