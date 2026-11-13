@@ -80,7 +80,11 @@ class _BilibiliSubmissionDialogState extends State<BilibiliSubmissionDialog> {
   Future<void> _authorize() => _run(() async {
         final code = await BilibiliSubmissionDialog.channel
             .invokeMethod<String>('authorize');
-        if (code == null || code.isEmpty || !mounted) return;
+        if (!mounted) return;
+        if (code == null || code.isEmpty) {
+          setState(() => _message = '未完成 B 站授权，可关闭或重试。');
+          return;
+        }
         final result = await _api.authorizeBilibili(code);
         final categories = result['categories'];
         if (!mounted) return;

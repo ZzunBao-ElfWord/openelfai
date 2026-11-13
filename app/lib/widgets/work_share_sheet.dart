@@ -302,18 +302,100 @@ class WorkShareSheet extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => SafeArea(
-          child: SingleChildScrollView(
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
-        const ListTile(
-            title: Text('分享这条 AI 作品'),
-            subtitle: Text('分享当前作品的原图、视频或完整正文，不是 AI 资料卡。最终发布由你在目标平台确认。')),
-        for (final item in _items)
-          ListTile(
-              title: Text(item.$2),
-              subtitle: Text(item.$3),
-              onTap: () => Navigator.pop(context, item.$1)),
-        TextButton(
-            onPressed: () => Navigator.pop(context), child: const Text('取消')),
-      ])));
+  Widget build(BuildContext context) {
+    final items = _items;
+    final colors = Theme.of(context).colorScheme;
+    return SafeArea(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(16, 20, 16, 8),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('分享这条 AI 作品',
+                style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: 16),
+            LayoutBuilder(
+              builder: (context, constraints) => Wrap(
+                runSpacing: 12,
+                children: [
+                  for (final (action, label, description) in items)
+                    SizedBox(
+                      width: constraints.maxWidth /
+                          (constraints.maxWidth < 320 ? 3 : 4),
+                      child: _shareTile(context, action, label, description),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              style: TextButton.styleFrom(foregroundColor: colors.primary),
+              child: const Text('取消'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _shareTile(
+    BuildContext context,
+    WorkShareAction action,
+    String label,
+    String description,
+  ) {
+    final colors = Theme.of(context).colorScheme;
+    final brand = switch (action) {
+      WorkShareAction.bilibiliSubmission => WorkShareAction.bilibili.name,
+      WorkShareAction.system || WorkShareAction.copy => null,
+      _ => action.name,
+    };
+
+    return Tooltip(
+      message: description,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: () => Navigator.pop(context, action),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+          child: Column(
+            children: [
+              Container(
+                width: 42,
+                height: 42,
+                decoration: BoxDecoration(
+                  color: colors.surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Center(
+                  child: brand == null
+                      ? Icon(
+                          action == WorkShareAction.copy
+                              ? Icons.content_copy
+                              : Icons.ios_share,
+                          size: 22,
+                          color: colors.primary,
+                        )
+                      : Image.asset(
+                          'assets/brand/share_$brand.png',
+                          width: 28,
+                          height: 28,
+                          fit: BoxFit.contain,
+                          excludeFromSemantics: true,
+                        ),
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                label,
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.labelMedium,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }

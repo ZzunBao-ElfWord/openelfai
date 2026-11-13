@@ -13,8 +13,18 @@ export default function PrivacyPage() {
       eyebrow="LEGAL / 隐私"
       title="隐私政策"
       lead="本政策说明开放精灵（OpenElf）在官网、App 与开放平台中如何处理你的个人信息。我们遵循最小必要原则，只收集提供服务所必需的信息。"
-      updated="2026 年 10 月 27 日"
+      updated="2026 年 11 月 13 日"
     >
+      <h2>开发者信息</h2>
+      <p>开放精灵（OpenElf）的开发者及运营者为厦门精灵跳动科技有限公司。</p>
+      <p>
+        个人信息保护联系邮箱：
+        <a href="mailto:support@openelfai.com">support@openelfai.com</a>。
+      </p>
+
+      <p>App 备案号：闽ICP备2022005067号-14A</p>
+      <p>网站备案号：闽ICP备2022005067号-7</p>
+
       <h2>我们收集的信息</h2>
       <p>在你使用服务的过程中，我们可能收集以下信息：</p>
       <ul>

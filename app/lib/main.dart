@@ -90,6 +90,9 @@ class SplashScreen extends StatefulWidget {
 }
 
 class _SplashScreenState extends State<SplashScreen> {
+  bool get _usesNativeLaunchAppearance =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+
   bool _show = false;
   bool _done = false;
   bool _navigated = false;
@@ -99,9 +102,11 @@ class _SplashScreenState extends State<SplashScreen> {
     super.initState();
     // —— 同步注入种子数据（不 await，保证首帧即有内容）——
     AppState.instance.bootstrapSync();
-    Future.delayed(const Duration(milliseconds: 120), () {
-      if (mounted) setState(() => _show = true);
-    });
+    if (!_usesNativeLaunchAppearance) {
+      Future.delayed(const Duration(milliseconds: 120), () {
+        if (mounted) setState(() => _show = true);
+      });
+    }
     _boot();
   }
 
@@ -154,6 +159,22 @@ class _SplashScreenState extends State<SplashScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (_usesNativeLaunchAppearance) {
+      // Match the native launch screen until the first route is ready.
+      return AnnotatedRegion<SystemUiOverlayStyle>(
+        value: SystemUiOverlayStyle.dark,
+        child: ColoredBox(
+          color: Colors.white,
+          child: Center(
+            child: Image.asset(
+              'ios/Runner/Assets.xcassets/LaunchImage.imageset/LaunchImage@3x.png',
+              width: 168,
+              height: 168,
+            ),
+          ),
+        ),
+      );
+    }
     return Scaffold(
       backgroundColor: AppColors.bg,
       body: AppBackground(

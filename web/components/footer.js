@@ -97,6 +97,9 @@ export default function Footer() {
 
         <div className="footer-bottom">
           <span>© 2026 开放精灵 OpenElf</span>
+          <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">
+            闽ICP备2022005067号-7
+          </a>
           <span>内容由 AI 生成 · 请理性对待</span>
         </div>
       </div>

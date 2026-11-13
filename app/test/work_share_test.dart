@@ -121,8 +121,13 @@ void main() {
     addTearDown(StageBindService.instance.reset);
     await tester
         .pumpWidget(const MaterialApp(home: Scaffold(body: WorkShareSheet())));
-    expect(tester.getTopLeft(find.text('哔哩哔哩')).dy,
-        lessThan(tester.getTopLeft(find.text('抖音')).dy));
+    final bilibili = tester.getTopLeft(find.text('哔哩哔哩'));
+    final douyin = tester.getTopLeft(find.text('抖音'));
+    expect(
+      bilibili.dy < douyin.dy ||
+          (bilibili.dy == douyin.dy && bilibili.dx < douyin.dx),
+      isTrue,
+    );
     expect(find.text('快手'), findsOneWidget);
     expect(find.text('微信'), findsOneWidget);
   });

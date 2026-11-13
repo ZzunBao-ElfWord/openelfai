@@ -4,6 +4,8 @@ import android.content.ClipData
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -18,20 +20,37 @@ class MainActivity : FlutterActivity() {
     private val paying = AtomicBoolean(false)
     private var posterSaver: PosterSaver? = null
     private var bilibiliAuth: OAuthManager? = null
+    private val bilibiliHandler = Handler(Looper.getMainLooper())
+    private var bilibiliTimeout: Runnable? = null
+    private var cancelBilibiliAuth: (() -> Unit)? = null
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         posterSaver?.handleActivityResult(requestCode, resultCode, data)
         bilibiliAuth?.onActivityResult(requestCode, resultCode, data)
+        // Bilibili SDK 2.0 uses 101 for app auth and 102 for web auth.
+        if (resultCode == RESULT_CANCELED && (requestCode == 101 || requestCode == 102)) {
+            cancelBilibiliAuth?.invoke()
+        }
     }
 
     override fun onDestroy() {
+        bilibiliTimeout?.let(bilibiliHandler::removeCallbacks)
         bilibiliAuth?.finish()
         super.onDestroy()
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "openelf/release").setMethodCallHandler { call, result ->
+            if (call.method == "getVersion") {
+                @Suppress("DEPRECATION")
+                val version = packageManager.getPackageInfo(packageName, 0).versionName
+                result.success(version)
+            } else {
+                result.notImplemented()
+            }
+        }
         posterSaver = PosterSaver(this, flutterEngine.dartExecutor.binaryMessenger)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "openelf/bilibili").setMethodCallHandler { call, result ->
             when {
@@ -44,14 +63,41 @@ class MainActivity : FlutterActivity() {
                     manager.setOAuthCallback(object : OAuthManager.IOauthCallback {
                         override fun onGetCode(code: String?, msg: String?) {
                             if (bilibiliAuth !== manager) return
+                            bilibiliTimeout?.let(bilibiliHandler::removeCallbacks)
+                            bilibiliTimeout = null
+                            cancelBilibiliAuth = null
                             bilibiliAuth = null
                             manager.finish()
                             result.success(code?.takeIf { it.isNotBlank() })
                         }
                     })
+                    cancelBilibiliAuth = {
+                        if (bilibiliAuth === manager) {
+                            bilibiliTimeout?.let(bilibiliHandler::removeCallbacks)
+                            bilibiliTimeout = null
+                            cancelBilibiliAuth = null
+                            bilibiliAuth = null
+                            manager.finish()
+                            result.success(null)
+                        }
+                    }
                     try {
                         manager.startOauth()
+                        if (bilibiliAuth === manager) {
+                            val timeout = Runnable {
+                                if (bilibiliAuth === manager) {
+                                    bilibiliTimeout = null
+                                    cancelBilibiliAuth = null
+                                    bilibiliAuth = null
+                                    manager.finish()
+                                    result.error("BILIBILI_AUTH_TIMEOUT", "B 站授权超时，请重试", null)
+                                }
+                            }
+                            bilibiliTimeout = timeout
+                            bilibiliHandler.postDelayed(timeout, 180_000L)
+                        }
                     } catch (_: Exception) {
+                        cancelBilibiliAuth = null
                         bilibiliAuth = null
                         manager.finish()
                         result.error("BILIBILI_AUTH_FAILED", "无法打开B站授权", null)

@@ -2,11 +2,18 @@
 /// Publish corresponding website updates before release; not a legal approval.
 class PrivacyPolicy {
   static const sourceUrl = 'https://openelfai.com/privacy/';
-  static const updatedAt = '2026 年 10 月 27 日';
+  static const appFilingNumber = '闽ICP备2022005067号-14A';
+  static const updatedAt = '2026 年 11 月 13 日';
   static const introduction = '本政策说明开放精灵（OpenElf）在官网、App 与开放平台中如何处理你的个人信息。'
       '我们遵循最小必要原则，只收集提供服务所必需的信息。';
 
   static const sections = <PrivacyPolicySection>[
+    PrivacyPolicySection('开发者信息', [
+      '开放精灵（OpenElf）的开发者及运营者为厦门精灵跳动科技有限公司。',
+      '个人信息保护联系邮箱：support@openelfai.com。',
+      'App 备案号：$appFilingNumber',
+      '网站备案号：闽ICP备2022005067号-7',
+    ]),
     PrivacyPolicySection('我们收集的信息', [
       '在你使用服务的过程中，我们可能收集以下信息：',
       '账号信息：手机号（唯一账号）、短信验证码、登录时间与设备标识。',

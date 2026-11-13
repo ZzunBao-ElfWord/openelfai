@@ -20,6 +20,16 @@ import BiliOAuth
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "OpenElfRelease") {
+      let channel = FlutterMethodChannel(name: "openelf/release", binaryMessenger: registrar.messenger())
+      channel.setMethodCallHandler { call, result in
+        guard call.method == "getVersion" else {
+          result(FlutterMethodNotImplemented)
+          return
+        }
+        result(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
+      }
+    }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "OpenElfBilibili") {
       let channel = FlutterMethodChannel(name: "openelf/bilibili", binaryMessenger: registrar.messenger())
       channel.setMethodCallHandler { call, result in

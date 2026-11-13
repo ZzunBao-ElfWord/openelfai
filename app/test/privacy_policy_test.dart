@@ -7,12 +7,13 @@ import 'package:openelf/pages/privacy_policy_page.dart';
 void main() {
   test('与官网 openelfai.com/privacy/ 保持一致', () {
     expect(PrivacyPolicy.sourceUrl, 'https://openelfai.com/privacy/');
-    expect(PrivacyPolicy.updatedAt, '2026 年 10 月 27 日');
-    expect(PrivacyPolicy.sections.length, 9);
+    expect(PrivacyPolicy.updatedAt, '2026 年 11 月 13 日');
+    expect(PrivacyPolicy.sections.length, 10);
     final text = PrivacyPolicy.sections
         .map((s) => '${s.title}\n${s.paragraphs.join('\n')}')
         .join('\n');
     for (final required in [
+      '厦门精灵跳动科技有限公司',
       '阿里云',
       'support@openelfai.com',
       '15 个工作日',

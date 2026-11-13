@@ -1011,7 +1011,7 @@
   {
     "id": "poe",
     "name": "Poe",
-    "short_desc": "Quora 推出的多模型 AI 聊天聚合平台",
+    "short_desc": "Quora 推出的多模型 AI 对话聚合平台",
     "description": "Poe 是 Quora 推出的 AI 聚合平台，一个界面内可使用 ChatGPT、Claude、Gemini 等多种主流模型，支持创建个性化机器人。",
     "category": "chat_assistant",
     "region": "overseas",
@@ -1049,7 +1049,7 @@
   {
     "id": "huggingchat",
     "name": "HuggingChat",
-    "short_desc": "Hugging Face 推出的开源模型聊天界面",
+    "short_desc": "Hugging Face 推出的开源模型对话界面",
     "description": "HuggingChat 是 Hugging Face 推出的开源对话界面，可免费体验 Llama、Mistral 等开源大模型，界面简洁，支持联网搜索。",
     "category": "chat_assistant",
     "region": "overseas",

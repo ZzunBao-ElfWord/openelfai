@@ -420,7 +420,15 @@ class _CreateElfPageState extends State<CreateElfPage> {
   Future<void> _loadPreviews({List<int>? indices}) async {
     if (_generating) return;
     final id = await _ensureDraft();
-    if (!mounted || id == null) return;
+    if (!mounted) return;
+    if (id == null) {
+      setState(() {
+        _step = 0;
+        _selectedIndex = null;
+        _slots = [];
+      });
+      return;
+    }
     // _ensureDraft 在新建/更新草稿时会清空 _slots，此时需要重新初始化全部槽位。
     if (_slots.length != _previewSlotCount) {
       _initSlotsFor();

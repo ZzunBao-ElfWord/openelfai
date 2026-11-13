@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../auth/auth_factory.dart';
+import '../compliance/privacy_policy.dart';
 import '../config/release_info.dart';
 import 'account_deletion_page.dart';
 import 'push_settings_page.dart';
@@ -30,12 +31,19 @@ class SettingsPage extends StatefulWidget {
 
 class _SettingsPageState extends State<SettingsPage> {
   final AppContentService _contentService = AppContentService.instance;
+  String _version = ReleaseInfo.version;
 
   @override
   void initState() {
     super.initState();
+    _loadVersion();
     // 进设置页顺手刷新一次运营配置，保证文案/政策更新尽快生效
     _contentService.refreshIfStale();
+  }
+
+  Future<void> _loadVersion() async {
+    final version = await ReleaseInfo.installedVersion();
+    if (mounted) setState(() => _version = version);
   }
 
   @override
@@ -167,7 +175,7 @@ class _SettingsPageState extends State<SettingsPage> {
                       icon: Icons.info_outline,
                       label: '关于 ${content.text('app.about.name')}',
                       subtitle:
-                          '${ReleaseInfo.label} · ${content.text('app.about.slogan')}',
+                          '$_version · ${content.text('app.about.slogan')}',
                       onTap: () => _openAbout(context, content),
                     ),
                     _tile(
@@ -494,12 +502,14 @@ class _SettingsPageState extends State<SettingsPage> {
     showAboutDialog(
       context: ctx,
       applicationName: content.text('app.about.name'),
-      applicationVersion: ReleaseInfo.label,
+      applicationVersion: _version,
       children: [
         const SizedBox(height: 8),
         Text(content.text('app.about.intro')),
         const SizedBox(height: 6),
         Text(content.text('app.about.copyright')),
+        const SizedBox(height: 6),
+        const Text('App 备案号：${PrivacyPolicy.appFilingNumber}'),
         const SizedBox(height: 8),
         Align(
           alignment: Alignment.centerLeft,
