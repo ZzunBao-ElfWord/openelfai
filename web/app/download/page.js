@@ -17,15 +17,15 @@ const APP_STORE_URL =
   process.env.NEXT_PUBLIC_APP_STORE_URL ||
   'https://apps.apple.com/cn/app/openelf/id6761752635';
 
-/* macOS 安装包：PKG 双击安装，可用环境变量覆盖 */
+/* macOS 安装包：DMG 拖入 Applications 即可，可用环境变量覆盖 */
 const MAC_URL =
   process.env.NEXT_PUBLIC_MAC_URL ||
-  'https://openelfai.com/app/Openelf_Mac_1.0.7.pkg';
+  'https://openelfai.com/app/Openelf_Mac_1.0.7.dmg';
 
 export const metadata = {
   title: 'OpenElf App 下载 · AI 明星养成（Android / iOS / Windows / macOS）',
   description:
-    '下载开放精灵 OpenElf：Web 版浏览器打开即用；Android APK 直接安装；iOS 已上架国区 App Store；Windows 桌面版解压即用；macOS 提供 PKG 安装包。v1.0.7 带来隐私安全加固、端到端加密即时通讯与技能书能力升级。',
+    '下载开放精灵 OpenElf：Web 版浏览器打开即用；Android APK 直接安装；iOS 已上架国区 App Store；Windows 桌面版解压即用；macOS 提供已公证的 DMG 安装包。v1.0.7 带来隐私安全加固、端到端加密即时通讯与技能书能力升级。',
   alternates: { canonical: '/download/' }
 };
 
@@ -159,7 +159,7 @@ export default function DownloadPage() {
               </span>
               <div>
                 <h2>Mac</h2>
-                <p className={styles.meta}>PKG · 约 25 MB · macOS 11 及以上</p>
+                <p className={styles.meta}>DMG · 约 29 MB · macOS 11 及以上</p>
               </div>
               <span className={styles.badge}>已上线</span>
             </div>
@@ -168,8 +168,8 @@ export default function DownloadPage() {
               <Icon name="download" size={16} />
             </a>
             <p className={styles.note}>
-              下载后双击 PKG 安装包，按提示完成安装即可。安装包已通过 Apple
-              公证，可直接启动。
+              下载后打开 DMG，把 OpenElf 拖进 Applications 即可。安装包已通过 Apple
+              公证，可直接双击启动。
             </p>
           </section>
         </div>
