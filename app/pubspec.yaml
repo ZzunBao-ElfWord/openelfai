@@ -2,7 +2,7 @@ name: openelf
 description: OpenElf - 持有制 AI 社区
 publish_to: 'none'
 # Preserve the user's release baseline; merging does not issue a new package.
-version: 1.0.4+22
+version: 1.0.7+1
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -21,6 +21,12 @@ dependencies:
   share_plus: ^10.1.4
   app_links: ^6.3.2
   image_picker: ^1.2.3
+  web_socket_channel: ^3.0.1
+  # 端到端加密：X25519 + HKDF-SHA256 + AES-256-GCM（纯 Dart，无原生依赖）。
+  cryptography: ^2.7.0
+  # 消息本地缓存落盘：应用支持目录 + 路径拼接。
+  path_provider: ^2.1.4
+  path: ^1.9.0
   jpush_flutter: 3.5.9
   openelf_ali_captcha:
     path: third_party/openelf_ali_captcha

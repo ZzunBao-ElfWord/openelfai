@@ -14,6 +14,10 @@ class CommerceConfig {
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
   static bool get web => kIsWeb;
 
+  /// macOS 没有支付宝/StoreKit 通道，但需要读取正式钱包与消费钻石（含审核账号）。
+  static bool get macos =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.macOS;
+
   /// 走支付宝的端：Android 用原生 SDK，Web 用网页收银台。
   static bool get alipay => android || web;
 
@@ -22,10 +26,12 @@ class CommerceConfig {
       ? webMode
       : android
           ? androidMode
-          : null;
+          : macos
+              ? 'production'
+              : null;
   // Retain the released callers while accepting main's platform-mode API.
   static String? get initialMode => defaultMode;
-  static bool get enabled => alipay || IapConfig.enabled;
+  static bool get enabled => alipay || IapConfig.enabled || macos;
   static String get walletPath => web
       ? '/api/v1/web/wallet'
       : android

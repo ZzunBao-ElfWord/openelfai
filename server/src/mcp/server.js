@@ -28,11 +28,12 @@ function toolResult(payload, isError = false) {
 
 function registerMcpRoutes(app, {
   db,
+  imageService,
   routePath = '/mcp',
   serverInfo = SERVER_INFO,
   tools: providedTools,
 } = {}) {
-  const tools = providedTools || createCharacterTools({ db });
+  const tools = providedTools || createCharacterTools({ db, imageService });
 
   app.get(routePath, async (request, reply) => {
     reply.header('allow', 'POST');

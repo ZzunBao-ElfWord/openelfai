@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../push/push_service.dart';
+import '../theme.dart';
+import '../widgets/common.dart';
 
 class PushSettingsPage extends StatefulWidget {
   const PushSettingsPage({super.key});
@@ -38,8 +39,8 @@ class _PushSettingsPageState extends State<PushSettingsPage>
       builder: (context) => AlertDialog(
         title: const Text('开启消息通知'),
         content: const Text(
-          '开启后，OpenElf 将使用极光推送向此设备发送通知。'
-          '极光 SDK 会处理推送所需的设备、网络信息和设备注册标识。'
+          '开启后，OpenElf 的消息提醒会显示在系统通知栏。'
+          '为完成消息送达，需要使用设备标识、网络信息和通知权限。'
           '你可随时在此关闭，也可在系统设置中管理通知权限。',
         ),
         actions: [
@@ -57,77 +58,80 @@ class _PushSettingsPageState extends State<PushSettingsPage>
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('消息通知')),
-        body: AnimatedBuilder(
-          animation: _push,
-          builder: (context, _) => ListView(
-            padding: const EdgeInsets.all(20),
-            children: [
-              if (!_push.supported)
-                const Text('当前设备暂不支持消息推送。')
-              else ...[
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('接收消息通知'),
-                  value: _push.enabled,
-                  onChanged: _push.busy
-                      ? null
-                      : (value) async {
-                          if (value) {
-                            await _enable();
-                          } else {
-                            await _push.disable();
-                          }
-                        },
-                ),
-                if (_push.busy) const LinearProgressIndicator(),
-                if (_push.bindingError != null) Text(_push.bindingError!),
-                if (_push.error != null) ...[
-                  Text(_push.error!),
-                  TextButton(
-                      onPressed: _push.busy ? null : () => _push.enable(),
-                      child: const Text('重试')),
-                ],
-                if (_push.enabled) ...[
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(
-                        _push.notificationsAllowed ? '系统通知权限已开启' : '系统通知权限未开启'),
-                    trailing: TextButton(
-                        onPressed: _push.openSystemSettings,
-                        child: const Text('系统设置')),
-                  ),
-                  const SizedBox(height: 16),
-                  const Text('通知连接状态'),
-                  const SizedBox(height: 8),
-                  Text(_push.registrationId.isEmpty
-                      ? '正在连接通知服务，请稍后刷新'
-                      : _push.bindingError != null
-                          ? '通知连接待恢复'
-                          : _push.accountBound
-                              ? '设备已连接通知服务'
-                              : '等待连接通知服务'),
-                  Wrap(spacing: 8, children: [
-                    TextButton(
-                        onPressed: _push.refresh, child: const Text('刷新状态')),
-                    TextButton(
-                      onPressed: _push.registrationId.isEmpty
-                          ? null
-                          : () async {
-                              await Clipboard.setData(
-                                  ClipboardData(text: _push.registrationId));
-                              if (context.mounted) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(content: Text('设备推送标识已复制')));
-                              }
-                            },
-                      child: const Text('复制诊断信息'),
+        backgroundColor: AppColors.bg,
+        body: AppBackground(
+          child: SafeArea(
+            bottom: false,
+            child: Column(
+              children: [
+                const SubPageHeader(title: '消息通知'),
+                Expanded(
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: AnimatedBuilder(
+                      animation: _push,
+                      builder: (context, _) => ListView(
+                        padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+                        children: [
+                          if (!_push.supported)
+                            const Text('当前设备暂不支持消息推送。')
+                          else ...[
+                            SwitchListTile(
+                              contentPadding: EdgeInsets.zero,
+                              title: const Text('接收消息通知'),
+                              value: _push.enabled,
+                              onChanged: _push.busy
+                                  ? null
+                                  : (value) async {
+                                      if (value) {
+                                        await _enable();
+                                      } else {
+                                        await _push.disable();
+                                      }
+                                    },
+                            ),
+                            if (_push.busy) const LinearProgressIndicator(),
+                            if (_push.bindingError != null)
+                              Text(_push.bindingError!),
+                            if (_push.error != null) ...[
+                              Text(_push.error!),
+                              TextButton(
+                                  onPressed:
+                                      _push.busy ? null : () => _push.enable(),
+                                  child: const Text('重试')),
+                            ],
+                            if (_push.enabled) ...[
+                              ListTile(
+                                contentPadding: EdgeInsets.zero,
+                                title: Text(_push.notificationsAllowed
+                                    ? '系统通知权限已开启'
+                                    : '系统通知权限未开启'),
+                                trailing: TextButton(
+                                    onPressed: _push.openSystemSettings,
+                                    child: const Text('系统设置')),
+                              ),
+                              const SizedBox(height: 8),
+                              Text(
+                                _push.notificationsAllowed
+                                    ? '消息提醒会显示在系统通知栏，点击通知可直接打开对应页面。'
+                                    : '请在系统设置中允许通知，否则消息提醒无法显示在通知栏。',
+                                style: TextStyle(
+                                    fontSize: 13,
+                                    height: 1.6,
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .onSurface
+                                        .withValues(alpha: 0.6)),
+                              ),
+                            ],
+                          ],
+                        ],
+                      ),
                     ),
-                  ]),
-                  if (_push.lastEvent != null) Text(_push.lastEvent!),
-                ],
+                  ),
+                ),
               ],
-            ],
+            ),
           ),
         ),
       );

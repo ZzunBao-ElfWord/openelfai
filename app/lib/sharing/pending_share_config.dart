@@ -4,7 +4,7 @@ class BilibiliShareConfig {
 }
 
 class KwaiShareConfig {
-  static const appId = '';
+  static const appId = 'ks665969795647906754';
   static const universalLink = 'https://openelfai.com/app/';
-  static const iosAssociationReady = false;
+  static const iosAssociationReady = true;
 }

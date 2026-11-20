@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'auth/auth_factory.dart';
+import 'compliance/consent_gate.dart';
 import 'config/runtime_platform.dart';
 import 'pages/home_shell.dart';
 import 'pages/login_page.dart';
@@ -14,17 +15,12 @@ import 'payments/web_diamond_service.dart';
 import 'services/app_content_service.dart';
 import 'state/app_state.dart';
 import 'theme.dart';
-import 'push/push_service.dart';
 import 'widgets/common.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await ThemeController.instance.load();
-  // SDK startup requires the user's explicit notification consent.
-  await PushService.instance.restore();
-  // 运营配置：先带缓存启动，再后台拉最新快照（失败静默）
-  await AppContentService.instance.loadCached();
-  unawaited(AppContentService.instance.refresh());
+  // 推送与运营配置的初始化放在隐私授权之后，避免在用户同意前收集信息。
   runApp(const OpenElfApp());
 }
 
@@ -75,7 +71,7 @@ class _OpenElfAppState extends State<OpenElfApp> with WidgetsBindingObserver {
           theme: AppTheme.light,
           darkTheme: AppTheme.dark,
           themeMode: mode,
-          home: const SplashScreen(),
+          home: const PrivacyConsentGate(child: SplashScreen()),
         );
       },
     );

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../services/platform_api.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
+import '../widgets/common.dart';
 
 /// 已拉黑对象列表：支持查看与取消拉黑。
 /// 拉黑后对方的 AI / 内容不会再出现在信息流与评论中。
@@ -81,21 +82,17 @@ class _BlockedPageState extends State<BlockedPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppColors.bg,
-      appBar: AppBar(
-        backgroundColor: AppColors.bg,
-        elevation: 0,
-        leading: IconButton(
-          icon: Icon(Icons.arrow_back_ios_new,
-              size: 17, color: AppColors.textSub),
-          onPressed: () => Navigator.of(context).maybePop(),
+      body: AppBackground(
+        child: SafeArea(
+          bottom: false,
+          child: Column(
+            children: [
+              const SubPageHeader(title: '已拉黑'),
+              Expanded(child: _body()),
+            ],
+          ),
         ),
-        title: Text('已拉黑',
-            style: TextStyle(
-                fontSize: 17,
-                fontWeight: FontWeight.w700,
-                color: AppColors.text)),
       ),
-      body: _body(),
     );
   }
 

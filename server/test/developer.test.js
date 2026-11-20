@@ -104,6 +104,16 @@ function makeDb() {
       return [items, []];
     }
 
+    if (query.includes("FROM dev_skill_defs WHERE id = ? AND status = 'approved' AND kind = 'skill'")) {
+      return [state.defs.filter((row) => row.id === params[0] && row.status === 'approved' && row.kind === 'skill'), []];
+    }
+
+    if (query.startsWith('UPDATE dev_skill_defs SET call_count = call_count + 1')) {
+      const row = state.defs.find((item) => item.id === params[0]);
+      if (row) row.call_count = (row.call_count || 0) + 1;
+      return [{ affectedRows: row ? 1 : 0 }, []];
+    }
+
     if (query.includes('FROM dev_skill_defs WHERE id = ? AND developer_id = ?')) {
       return [state.defs.filter((row) => row.id === params[0] && row.developer_id === params[1]), []];
     }
@@ -115,8 +125,9 @@ function makeDb() {
     }
 
     if (query.includes('FROM dev_skill_versions WHERE skill_id = ?')) {
+      const approvedOnly = query.includes("status = 'approved'");
       const rows = state.versions
-        .filter((row) => row.skill_id === params[0])
+        .filter((row) => row.skill_id === params[0] && (!approvedOnly || row.status === 'approved'))
         .sort((a, b) => b.version - a.version);
       return [query.includes('LIMIT 1') ? rows.slice(0, 1) : rows, []];
     }
@@ -132,17 +143,19 @@ function makeDb() {
     }
 
     if (query.startsWith('INSERT INTO dev_skill_runs')) {
-      const [id, skill_id, version_id, developer_id, mode, status, input_json, output_json, error,
+      const [id, skill_id, version_id, developer_id, runner_id, mode, status, input_json, output_json, error,
         llm_calls, duration_ms, created_at] = params;
       state.runs.push({
-        id, skill_id, version_id, developer_id, mode, status, input_json, output_json, error,
+        id, skill_id, version_id, developer_id, runner_id, mode, status, input_json, output_json, error,
         llm_calls, duration_ms, created_at,
       });
       return [{ affectedRows: 1 }, []];
     }
 
     if (query.includes('COUNT(*) AS count FROM dev_skill_runs')) {
-      const rows = state.runs.filter((row) => row.developer_id === params[0] && row.created_at >= params[1]);
+      const rows = query.includes('runner_id = ?')
+        ? state.runs.filter((row) => row.runner_id === params[0] && row.mode === 'production' && row.created_at >= params[1])
+        : state.runs.filter((row) => row.developer_id === params[0] && row.created_at >= params[1]);
       return [[{ count: rows.length }], []];
     }
 
@@ -287,4 +300,124 @@ test('服务闭环：入驻 → 建技能 → 调试 → 提交', async () => {
     () => service.testCapability(user, created.capability.id, {}),
     (error) => error.code === 'CAPABILITY_LOCKED',
   );
+});
+
+test('运行时执行：已上架技能按持有者身份运行并计数', async () => {
+  const db = makeDb();
+  const sandbox = createSandbox({ mode: 'local' });
+  const service = createDeveloperService({
+    db,
+    sandbox,
+    now: () => 1_700_000_000_000,
+    llmChat: async () => ({ content: 'ok' }),
+  });
+  const developer = { id: 'u_dev_runtime' };
+  await service.apply(developer, {
+    realName: '张三',
+    purpose: '开发写作类技能，服务站内 AI 智能体',
+    agreementVersion: DEVELOPER_AGREEMENT_VERSION,
+  });
+  const created = await service.createCapability(developer, { manifest: BASE_MANIFEST, source: ECHO_SOURCE });
+  const capabilityId = created.capability.id;
+  db.state.defs.find((row) => row.id === capabilityId).status = 'approved';
+  db.state.versions.find((row) => row.skill_id === capabilityId).status = 'approved';
+
+  const run = await service.runApprovedSkill({
+    user: { id: 'u_buyer' },
+    capabilityId,
+    input: { text: '你好' },
+  });
+  assert.equal(run.text, '{"echo":"你好"}');
+  assert.equal(run.llm_calls, 0);
+  assert.equal(db.state.defs.find((row) => row.id === capabilityId).call_count, 1);
+  const approvedVersion = db.state.versions.find((row) => row.skill_id === capabilityId);
+  assert.equal(run.version_id, approvedVersion.id);
+  const recorded = db.state.runs.find((row) => row.id === run.run_id);
+  assert.equal(recorded.mode, 'production');
+  assert.equal(recorded.runner_id, 'u_buyer');
+  assert.equal(recorded.version_id, approvedVersion.id);
+
+  await assert.rejects(
+    () => service.runApprovedSkill({ user: { id: 'u_buyer' }, capabilityId: 'missing', input: {} }),
+    (error) => error.code === 'SKILL_NOT_FOUND',
+  );
+});
+
+test('运行时执行：待审核的新版本不会提前生效', async () => {
+  const db = makeDb();
+  const sandbox = createSandbox({ mode: 'local' });
+  const service = createDeveloperService({ db, sandbox, now: () => 1_700_000_000_000 });
+  const developer = { id: 'u_dev_version_lock' };
+  await service.apply(developer, {
+    realName: '张三',
+    purpose: '开发写作类技能，服务站内 AI 智能体',
+    agreementVersion: DEVELOPER_AGREEMENT_VERSION,
+  });
+  const created = await service.createCapability(developer, { manifest: BASE_MANIFEST, source: ECHO_SOURCE });
+  const capabilityId = created.capability.id;
+  db.state.defs.find((row) => row.id === capabilityId).status = 'approved';
+  const approvedVersion = db.state.versions.find((row) => row.skill_id === capabilityId);
+  approvedVersion.status = 'approved';
+  // 开发者又提交了一版，但还没审核通过。
+  db.state.versions.push({
+    id: 'ver_pending_2', skill_id: capabilityId, version: 2,
+    manifest: JSON.stringify(BASE_MANIFEST), source: 'exports.handler = async () => ({ v: 2 });',
+    source_hash: 'pending', status: 'submitted', created_at: 2,
+  });
+
+  const run = await service.runApprovedSkill({
+    user: { id: 'u_buyer' }, capabilityId, input: { text: '你好' },
+  });
+  assert.equal(run.version_id, approvedVersion.id);
+  assert.equal(run.text, '{"echo":"你好"}');
+});
+
+test('运行时执行：没有审核通过的版本时拒绝执行', async () => {
+  const db = makeDb();
+  const sandbox = createSandbox({ mode: 'local' });
+  const service = createDeveloperService({ db, sandbox, now: () => 1_700_000_000_000 });
+  const developer = { id: 'u_dev_no_approved' };
+  await service.apply(developer, {
+    realName: '张三',
+    purpose: '开发写作类技能，服务站内 AI 智能体',
+    agreementVersion: DEVELOPER_AGREEMENT_VERSION,
+  });
+  const created = await service.createCapability(developer, { manifest: BASE_MANIFEST, source: ECHO_SOURCE });
+  const capabilityId = created.capability.id;
+  db.state.defs.find((row) => row.id === capabilityId).status = 'approved';
+  db.state.versions.find((row) => row.skill_id === capabilityId).status = 'submitted';
+
+  await assert.rejects(
+    () => service.runApprovedSkill({ user: { id: 'u_buyer' }, capabilityId, input: {} }),
+    (error) => error.code === 'SKILL_VERSION_MISSING',
+  );
+});
+
+test('运行时执行：超过每日配额拒绝执行', async () => {
+  const db = makeDb();
+  const sandbox = createSandbox({ mode: 'local' });
+  const nowMs = 1_700_000_000_000;
+  const service = createDeveloperService({ db, sandbox, now: () => nowMs, maxUserDailyRuns: 1 });
+  const developer = { id: 'u_dev_quota' };
+  await service.apply(developer, {
+    realName: '张三',
+    purpose: '开发写作类技能，服务站内 AI 智能体',
+    agreementVersion: DEVELOPER_AGREEMENT_VERSION,
+  });
+  const created = await service.createCapability(developer, { manifest: BASE_MANIFEST, source: ECHO_SOURCE });
+  const capabilityId = created.capability.id;
+  db.state.defs.find((row) => row.id === capabilityId).status = 'approved';
+  const version = db.state.versions.find((row) => row.skill_id === capabilityId);
+  version.status = 'approved';
+  db.state.runs.push({
+    id: 'run_prev', skill_id: capabilityId, version_id: version.id,
+    developer_id: developer.id, runner_id: 'u_buyer', mode: 'production',
+    status: 'ok', created_at: nowMs,
+  });
+
+  await assert.rejects(
+    () => service.runApprovedSkill({ user: { id: 'u_buyer' }, capabilityId, input: {} }),
+    (error) => error.code === 'RUN_QUOTA_EXCEEDED',
+  );
+  assert.equal(db.state.runs.length, 1);
 });

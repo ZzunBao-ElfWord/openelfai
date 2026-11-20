@@ -50,10 +50,11 @@ async function deleteAccount(db, userId) {
     await tx.execute('UPDATE refresh_sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL', [now, userId]);
     await tx.execute('UPDATE platform_api_keys SET revoked_at = COALESCE(revoked_at, ?), key_cipher = NULL WHERE user_id = ?', [now, userId]);
     await tx.execute('DELETE FROM sms_codes WHERE phone = ?', [user.phone]);
-    // The production identity service stores only masked verification results in
-    // this dedicated table. ID images are streamed to the provider and are not
-    // persisted by OpenElf.
+    // Identity verification keeps only masked results. The retained ID portrait
+    // (encrypted, used as a reference for the user's own avatar) is removed here.
     try { await tx.execute('DELETE FROM identity_verifications WHERE user_id = ?', [userId]); }
+    catch (error) { if (error.code !== 'ER_NO_SUCH_TABLE') throw error; }
+    try { await tx.execute('DELETE FROM identity_portraits WHERE user_id = ?', [userId]); }
     catch (error) { if (error.code !== 'ER_NO_SUCH_TABLE') throw error; }
     await tx.execute('DELETE FROM platform_developers WHERE user_id = ?', [userId]);
     // Optional on older installations; keep new compliance cleanup inside the
@@ -92,6 +93,8 @@ async function cleanupDeletedAccount(db, userId) {
     await tx.execute('UPDATE refresh_sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL', [now, userId]);
     await tx.execute('UPDATE platform_api_keys SET revoked_at = COALESCE(revoked_at, ?), key_cipher = NULL WHERE user_id = ?', [now, userId]);
     await tx.execute('DELETE FROM identity_verifications WHERE user_id = ?', [userId]);
+    try { await tx.execute('DELETE FROM identity_portraits WHERE user_id = ?', [userId]); }
+    catch (error) { if (error.code !== 'ER_NO_SUCH_TABLE') throw error; }
     await tx.execute('DELETE FROM platform_developers WHERE user_id = ?', [userId]);
     await tx.execute(`DELETE FROM payment_objects WHERE owner_id = ? AND kind IN (${PERSONAL_KINDS.map(() => '?').join(',')})`, [userId, ...PERSONAL_KINDS]);
     try { await tx.execute('DELETE FROM push_devices WHERE user_id = ?', [userId]); }

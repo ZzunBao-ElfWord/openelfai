@@ -263,6 +263,11 @@ async function prepareAndMint(db, options = {}) {
     throw fail(409, 'CARD_NOT_GENERATED', '形象尚未生成，请先生成再铸造');
   }
 
+  // 铸造是链上资产操作，必须已完成实名认证（以服务端实名记录为准）。
+  if (typeof commerce.identityVerified === 'function' && !await commerce.identityVerified(actor)) {
+    throw fail(403, 'IDENTITY_REQUIRED', '请先完成实名认证后再铸造');
+  }
+
   // PNG 与缩略图必须真实存在，workHash 取自 PNG 字节。
   let png;
   try {

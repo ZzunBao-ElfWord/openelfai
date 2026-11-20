@@ -12,10 +12,13 @@ const {
   readPrice,
   normalizeDefinition,
 } = require('./manifest');
+const { buildGithubSkill } = require('./github_import');
 
 const SHANGHAI_OFFSET_MS = 8 * 3_600_000;
 const DAY_MS = 86_400_000;
 const DEFAULT_MAX_DAILY_RUNS = 50;
+/// 正式执行按「运行者」限流，避免单个用户无限触发沙箱。
+const DEFAULT_MAX_USER_DAILY_RUNS = 50;
 const DEVELOPER_SHARE_BP = 7000;
 const SETTLE_DAYS = 7;
 const DEVELOPER_AGREEMENT_VERSION = '2026-10-30';
@@ -51,6 +54,18 @@ function parseJson(value) {
     return JSON.parse(String(value));
   } catch (_) {
     return null;
+  }
+}
+
+/// 运行时技能输出统一转成一段可发布的文本：优先 text/content，其次 JSON。
+function skillOutputText(output) {
+  if (typeof output === 'string') return output.trim();
+  if (output && typeof output.text === 'string') return output.text.trim();
+  if (output && typeof output.content === 'string') return output.content.trim();
+  try {
+    return JSON.stringify(output ?? '').trim();
+  } catch (_) {
+    return String(output ?? '').trim();
   }
 }
 
@@ -114,7 +129,8 @@ function mapCapability(row, extra = {}) {
   };
 }
 
-function createDeveloperService({ db, sandbox, llmChat, now = Date.now, maxDailyRuns = DEFAULT_MAX_DAILY_RUNS }) {
+function createDeveloperService({ db, sandbox, llmChat, now = Date.now, maxDailyRuns = DEFAULT_MAX_DAILY_RUNS,
+  maxUserDailyRuns = DEFAULT_MAX_USER_DAILY_RUNS }) {
   async function readDeveloper(userId) {
     const [rows] = await db.execute(
       `SELECT ${DEVELOPER_COLUMNS} FROM platform_developers WHERE user_id = ?`,
@@ -176,6 +192,15 @@ function createDeveloperService({ db, sandbox, llmChat, now = Date.now, maxDaily
   async function dailyRunsUsed(userId) {
     const [rows] = await db.execute(
       'SELECT COUNT(*) AS count FROM dev_skill_runs WHERE developer_id = ? AND created_at >= ?',
+      [userId, dayStart(now())],
+    );
+    return toNumber(rows[0]?.count);
+  }
+
+  // 正式执行按运行者计数：失败也算一次，避免反复重试刷沙箱。
+  async function dailyProductionRuns(userId) {
+    const [rows] = await db.execute(
+      "SELECT COUNT(*) AS count FROM dev_skill_runs WHERE runner_id = ? AND mode = 'production' AND created_at >= ?",
       [userId, dayStart(now())],
     );
     return toNumber(rows[0]?.count);
@@ -432,12 +457,35 @@ function createDeveloperService({ db, sandbox, llmChat, now = Date.now, maxDaily
     return getCapability(user, await writeCapability(user, capabilityId, { ...body, kind: body?.kind || capability.kind }));
   }
 
-  async function recordRun({ id, skillId, versionId, developerId, mode, status, input, output, error, calls, duration }) {
+  // GitHub 导入：拉取仓库里的 SKILL.md，转换成草稿技能；后续仍走现有提交与审核流程。
+  async function importFromGithub(user, body) {
+    await requireDeveloper(user);
+    const built = await buildGithubSkill({
+      repoUrl: body?.repoUrl,
+      path: body?.path,
+      ref: body?.ref,
+      track: body?.track || 'writing',
+      priceDiamonds: body?.priceDiamonds === undefined ? BOOK_DIAMONDS_MIN : body.priceDiamonds,
+    });
+    let capabilityId;
+    try {
+      capabilityId = await writeCapability(user, null, { kind: 'skill', manifest: built.manifest, source: built.source });
+    } catch (error) {
+      if (error?.code !== 'CAPABILITY_SLUG_TAKEN') throw error;
+      // slug 已被同一开发者占用：换一个带随机后缀的 slug 再试一次。
+      const manifest = { ...built.manifest,
+        slug: `${built.manifest.slug.slice(0, 27)}-${crypto.randomBytes(2).toString('hex')}` };
+      capabilityId = await writeCapability(user, null, { kind: 'skill', manifest, source: built.source });
+    }
+    return { ...await getCapability(user, capabilityId), github: built.github };
+  }
+
+  async function recordRun({ id, skillId, versionId, developerId, runnerId = null, mode, status, input, output, error, calls, duration }) {
     await db.execute(
       `INSERT INTO dev_skill_runs
-        (id, skill_id, version_id, developer_id, mode, status, input_json, output_json, error, llm_calls, duration_ms, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [id, skillId, versionId, developerId, mode, status,
+        (id, skill_id, version_id, developer_id, runner_id, mode, status, input_json, output_json, error, llm_calls, duration_ms, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [id, skillId, versionId, developerId, runnerId, mode, status,
         JSON.stringify(input ?? null).slice(0, 8000),
         output == null ? null : JSON.stringify(output).slice(0, 8000),
         error ? String(error).slice(0, 255) : null,
@@ -489,16 +537,17 @@ function createDeveloperService({ db, sandbox, llmChat, now = Date.now, maxDaily
       });
     } catch (error) {
       await recordRun({
-        id: runId, skillId: capabilityId, versionId: version.id, developerId: user.id, mode: sandbox.status().mode,
-        status: 'error', input, output: null, error: error.message, calls: 0, duration: now() - started,
+        id: runId, skillId: capabilityId, versionId: version.id, developerId: user.id, runnerId: user.id,
+        mode: sandbox.status().mode, status: 'error', input, output: null, error: error.message,
+        calls: 0, duration: now() - started,
       });
       throw error;
     }
 
     await recordRun({
-      id: runId, skillId: capabilityId, versionId: version.id, developerId: user.id, mode: result.mode,
-      status: result.ok ? 'ok' : 'error', input, output: result.output, error: result.error,
-      calls: result.llm_calls, duration: result.duration_ms,
+      id: runId, skillId: capabilityId, versionId: version.id, developerId: user.id, runnerId: user.id,
+      mode: result.mode, status: result.ok ? 'ok' : 'error', input, output: result.output,
+      error: result.error, calls: result.llm_calls, duration: result.duration_ms,
     });
 
     return {
@@ -509,6 +558,80 @@ function createDeveloperService({ db, sandbox, llmChat, now = Date.now, maxDaily
       llm_calls: result.llm_calls,
       duration_ms: result.duration_ms,
       sandbox: result.mode,
+    };
+  }
+
+  // 运行时执行：已学会该技能的 AI 持有者真正调用开发者代码。
+  // 与调试不同，这里用 AI 持有者的默认 Key 计费，输入来自 App 的主题与人设上下文。
+  async function runApprovedSkill({ user, capabilityId, input }) {
+    if (!user?.id) throw fail(401, 'UNAUTHORIZED', '请先登录');
+    const [rows] = await db.execute(
+      `SELECT id, developer_id, name, kind, status
+         FROM dev_skill_defs
+        WHERE id = ? AND status = 'approved' AND kind = 'skill'`,
+      [capabilityId],
+    );
+    const capability = rows[0];
+    if (!capability) throw fail(404, 'SKILL_NOT_FOUND', '技能不存在或已下架');
+
+    // 正式执行只认审核通过的版本：待审核或已拒绝的新版本不会提前生效。
+    const [versions] = await db.execute(
+      `SELECT id, version, manifest, source
+         FROM dev_skill_versions
+        WHERE skill_id = ? AND status = 'approved'
+        ORDER BY version DESC LIMIT 1`,
+      [capabilityId],
+    );
+    const version = versions[0];
+    if (!version) throw fail(409, 'SKILL_VERSION_MISSING', '技能版本尚未通过审核');
+
+    const used = await dailyProductionRuns(user.id);
+    if (used >= maxUserDailyRuns) {
+      throw fail(429, 'RUN_QUOTA_EXCEEDED', `今日技能执行次数已达上限（${maxUserDailyRuns} 次）`);
+    }
+
+    const manifest = parseJson(version.manifest) || {};
+    const limits = manifest.limits || { timeout_ms: 8000, max_llm_calls: 2, max_input_chars: 2000 };
+    const runId = crypto.randomUUID();
+    const started = now();
+
+    let result;
+    try {
+      result = await sandbox.run({
+        manifest,
+        source: version.source,
+        input,
+        limits,
+        // 运行时按 AI 持有者计费：与 App 内对话、开放平台调用共用同一套人民币钱包。
+        chat: typeof llmChat === 'function' ? (payload) => llmChat({ user, ...payload }) : undefined,
+      });
+    } catch (error) {
+      await recordRun({
+        id: runId, skillId: capabilityId, versionId: version.id,
+        developerId: capability.developer_id, runnerId: user.id, mode: 'production',
+        status: 'error', input, output: null, error: error.message,
+        calls: 0, duration: now() - started,
+      }).catch(() => {});
+      if (error.statusCode) throw error;
+      throw fail(502, 'SKILL_RUN_FAILED', '技能执行失败，请稍后重试');
+    }
+    await recordRun({
+      id: runId, skillId: capabilityId, versionId: version.id,
+      developerId: capability.developer_id, runnerId: user.id, mode: 'production',
+      status: result.ok ? 'ok' : 'error', input, output: result.output,
+      error: result.error, calls: result.llm_calls,
+      duration: result.duration_ms || (now() - started),
+    }).catch(() => {});
+    if (!result.ok) throw fail(422, 'SKILL_RUN_FAILED', result.error || '技能执行失败');
+
+    await db.execute('UPDATE dev_skill_defs SET call_count = call_count + 1 WHERE id = ?', [capabilityId]);
+    return {
+      run_id: runId,
+      version_id: version.id,
+      text: skillOutputText(result.output).slice(0, 4000),
+      output: result.output,
+      llm_calls: result.llm_calls,
+      duration_ms: result.duration_ms || (now() - started),
     };
   }
 
@@ -619,7 +742,9 @@ function createDeveloperService({ db, sandbox, llmChat, now = Date.now, maxDaily
     getCapability,
     createCapability,
     updateCapability,
+    importFromGithub,
     testCapability,
+    runApprovedSkill,
     submitCapability,
     offlineCapability,
     getStats,

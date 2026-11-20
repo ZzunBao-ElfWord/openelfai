@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:openelf/auth/auth_repository.dart';
 import 'package:openelf/compliance/community_repository.dart';
-import 'package:openelf/pages/community_safety_page.dart';
+import 'package:openelf/pages/content_safety_page.dart';
 import 'package:openelf/state/app_state.dart';
 
 void main() {
@@ -66,14 +66,13 @@ void main() {
       (tester) async {
     AppState.instance.bootstrapSync();
     AppState.instance.currentUser = null;
-    await tester.pumpWidget(const MaterialApp(home: CommunitySafetyPage()));
+    await tester.pumpWidget(const MaterialApp(home: ContentSafetyPage()));
     await tester.pumpAndSettle();
     expect(find.text('内容安全与反馈'), findsOneWidget);
-    expect(find.text('请先登录'), findsOneWidget);
+    expect(find.text('登录后才能同意并发布内容'), findsOneWidget);
     expect(find.textContaining('社区规范（2026-10-28）'), findsOneWidget);
     expect(find.textContaining('已提交，回执'), findsNothing);
-    final button = tester
-        .widget<FilledButton>(find.widgetWithText(FilledButton, '保存同意记录'));
-    expect(button.onPressed, isNull);
+    // 未登录时不展示同意按钮。
+    expect(find.text('我已阅读并同意《社区规范》'), findsNothing);
   });
 }

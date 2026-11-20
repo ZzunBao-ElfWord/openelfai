@@ -23,7 +23,13 @@ function target(value) {
   if (['chat', 'elf'].includes(value.route) && !/^[A-Za-z0-9_-]{1,80}$/.test(value.elfId || '')) {
     throw fail(400, 'INVALID_PUSH_TARGET', '缺少有效的 AI 标识');
   }
-  return { route: value.route, ...(['chat', 'elf'].includes(value.route) ? { elfId: value.elfId } : {}) };
+  const conversationId = typeof value.conversationId === 'string'
+    && /^[A-Za-z0-9_-]{1,64}$/.test(value.conversationId) ? value.conversationId : null;
+  return {
+    route: value.route,
+    ...(['chat', 'elf'].includes(value.route) ? { elfId: value.elfId } : {}),
+    ...(conversationId ? { conversationId } : {}),
+  };
 }
 function adminAuthorized(header, token) {
   if (typeof token !== 'string' || token.length < 32) return false;

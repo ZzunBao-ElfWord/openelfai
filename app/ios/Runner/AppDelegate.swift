@@ -35,9 +35,18 @@ import BiliOAuth
       channel.setMethodCallHandler { call, result in
         #if targetEnvironment(simulator)
         if call.method == "available" { result(false); return }
+        if call.method == "cancel" { result(nil); return }
         result(FlutterError(code: "BILIBILI_DEVICE_REQUIRED", message: "请在 iPhone 真机上授权 B 站", details: nil))
         #else
         if call.method == "available" { result(true); return }
+        if call.method == "cancel" {
+          if let pending = AppDelegate.bilibiliAuthorization {
+            AppDelegate.bilibiliAuthorization = nil
+            pending(nil)
+          }
+          result(nil)
+          return
+        }
         guard call.method == "authorize" else { result(FlutterMethodNotImplemented); return }
         guard AppDelegate.bilibiliAuthorization == nil else {
           result(FlutterError(code: "BILIBILI_AUTH_BUSY", message: "B站授权正在进行", details: nil))
@@ -64,6 +73,41 @@ import BiliOAuth
       let channel = FlutterMethodChannel(name: "openelf/poster", binaryMessenger: registrar.messenger())
       var saving = false
       channel.setMethodCallHandler { call, result in
+        // 视频与图片共用「保存到相册」，都只申请 addOnly 权限。
+        if call.method == "saveVideo" {
+          guard let args = call.arguments as? [String: Any],
+                let bytes = args["mp4"] as? FlutterStandardTypedData,
+                bytes.data.count >= 12, bytes.data.count <= 50 * 1024 * 1024,
+                bytes.data.subdata(in: 4..<8) == Data("ftyp".utf8) else {
+            result(FlutterError(code: "INVALID_VIDEO", message: "分享视频无效", details: nil))
+            return
+          }
+          guard !saving else {
+            result(FlutterError(code: "SAVE_BUSY", message: "文件正在保存", details: nil)); return
+          }
+          saving = true
+          PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
+            guard status == .authorized || status == .limited else {
+              DispatchQueue.main.async {
+                saving = false
+                result(FlutterError(code: "PHOTO_PERMISSION_DENIED", message: "未获得添加照片权限", details: nil))
+              }
+              return
+            }
+            PHPhotoLibrary.shared().performChanges({
+              let options = PHAssetResourceCreationOptions()
+              options.originalFilename = "OpenElf_\(UUID().uuidString).mp4"
+              PHAssetCreationRequest.forAsset().addResource(with: .video, data: bytes.data, options: options)
+            }) { success, _ in
+              DispatchQueue.main.async {
+                saving = false
+                if success { result("gallery") }
+                else { result(FlutterError(code: "SAVE_FAILED", message: "视频保存失败", details: nil)) }
+              }
+            }
+          }
+          return
+        }
         guard call.method == "save" else { result(FlutterMethodNotImplemented); return }
         guard let args = call.arguments as? [String: Any],
               let bytes = args["png"] as? FlutterStandardTypedData,

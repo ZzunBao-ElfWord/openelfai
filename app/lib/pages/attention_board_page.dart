@@ -3,7 +3,7 @@ import '../models/elf.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
-import 'elf_chat_page.dart';
+import 'elf_chat_entry.dart';
 import 'elf_console_page.dart';
 
 /// 「此刻世界在注视谁」榜单页：总流向榜 + 新星流向榜。
@@ -142,7 +142,7 @@ class _AttentionBoardPageState extends State<AttentionBoardPage> {
         MaterialPageRoute(
           builder: (_) => elf.isMine
               ? ElfConsolePage(elfId: elf.id)
-              : ElfChatPage(elfId: elf.id),
+              : ElfChatEntry(elfId: elf.id),
         ),
       ),
       child: Container(

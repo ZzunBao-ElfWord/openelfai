@@ -31,6 +31,9 @@ jobs:
           cache-dependency-path: server/package-lock.json
       - run: npm ci
         working-directory: server
+      - name: Import schema into test database
+        working-directory: server
+        run: mysql -h 127.0.0.1 -uroot -pci-root-password-0123 openelf_test < schema.sql
       - name: Run all test suites (sequential, shared test DB)
         working-directory: server
         env:
@@ -39,6 +42,13 @@ jobs:
           DB_USER: root
           DB_PASSWORD: ci-root-password-0123
           DB_NAME: openelf_test
+          NODE_ENV: test
+          JWT_SECRET: test-jwt-secret-0123456789abcdef
+          SMS_CODE_PEPPER: test-sms-pepper-0123456789abcdef
+          REFRESH_TOKEN_PEPPER: test-refresh-pepper-0123456789abcdef
+          SMS_PROVIDER: mock
+          AUTH_DEBUG_CODES: '1'
+          PLATFORM_SECRETS_KEY: YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE=
         run: node --test --test-concurrency=1 test/*.test.js
 
   payment:
@@ -66,6 +76,9 @@ jobs:
           cache-dependency-path: server/package-lock.json
       - run: npm ci
         working-directory: server
+      - name: Import schema into test database
+        working-directory: server
+        run: mysql -h 127.0.0.1 -uroot -pci-root-password-0123 openelf_test < schema.sql
       - name: Run web payment tests (Alipay topup chain)
         working-directory: server
         env:
@@ -74,6 +87,9 @@ jobs:
           DB_USER: root
           DB_PASSWORD: ci-root-password-0123
           DB_NAME: openelf_test
+          NODE_ENV: test
+          JWT_SECRET: test-jwt-secret-0123456789abcdef
+          PLATFORM_SECRETS_KEY: YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE=
         run: npm run test:payments:web
 
   admin-bff:

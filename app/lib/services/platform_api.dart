@@ -1019,6 +1019,65 @@ class PlatformApi {
     return id;
   }
 
+  /// B站专栏（图文）投稿服务是否可用：与视频共用服务端凭证开关。
+  Future<bool> bilibiliArticleEnabled() async {
+    final result = await _request('GET', '/api/v1/bilibili/status');
+    return result['enabled'] == true;
+  }
+
+  Future<Map<String, dynamic>> bilibiliArticleAuthorize(String code) =>
+      _request('POST', '/api/v1/bilibili/article/authorize', body: {'code': code});
+
+  Future<String> bilibiliArticleSubmit({
+    required String sessionId,
+    required String title,
+    required int category,
+    required String summary,
+    required String content,
+    required String tags,
+    required Uint8List image,
+    required bool png,
+  }) async {
+    final token = await RemoteAuthRepository.instance.accessToken;
+    if (token == null || token.isEmpty) {
+      throw const PlatformApiException('UNAUTHORIZED', '请先登录');
+    }
+    final request = http.MultipartRequest(
+      'POST', Uri.parse('${ApiConfig.baseUrl}/api/v1/bilibili/articles'),
+    )
+      ..headers['Authorization'] = 'Bearer $token'
+      ..headers['X-OpenElf-Bilibili-Session'] = sessionId
+      ..fields.addAll({
+        'title': title,
+        'category': category.toString(),
+        'summary': summary,
+        'content': content,
+        if (tags.trim().isNotEmpty) 'tags': tags.trim(),
+      })
+      ..files.add(http.MultipartFile.fromBytes(
+        'image', image,
+        filename: png ? 'openelf_article.png' : 'openelf_article.jpg',
+        contentType: MediaType('image', png ? 'png' : 'jpeg'),
+      ));
+    final http.Response response;
+    try {
+      response = await _client.send(request).then(http.Response.fromStream)
+          .timeout(const Duration(minutes: 3));
+    } on TimeoutException {
+      throw const PlatformApiException(
+          'BILIBILI_UNKNOWN', '未收到投稿结果，请在B站创作中心核对');
+    } on http.ClientException {
+      throw const PlatformApiException(
+          'BILIBILI_UNKNOWN', '连接中断，请在B站创作中心核对');
+    }
+    final id = _decode(response)['articleId'];
+    if (id is! String || id.isEmpty) {
+      throw const PlatformApiException(
+          'BILIBILI_UNKNOWN', '未收到文章编号，请在B站创作中心核对');
+    }
+    return id;
+  }
+
   // —— HTTP ——
 
   Future<Map<String, dynamic>> _request(

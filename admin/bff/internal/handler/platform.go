@@ -59,8 +59,8 @@ func (d Deps) ListPlatformModels(c *gin.Context) {
 
 	rows, err := d.DB.QueryContext(ctx,
 		`SELECT c.model_id, c.vendor, c.display_name, c.region, c.capabilities, c.context_tokens,
-			c.status, c.external_only,
-			p.input_micro_per_1m, p.output_micro_per_1m, p.markup_bp, p.effective_from
+			c.kind, c.status, c.external_only,
+			p.input_micro_per_1m, p.output_micro_per_1m, p.image_micro_per_call, p.markup_bp, p.effective_from
 		 FROM platform_model_catalog c
 		 LEFT JOIN platform_model_price p ON p.model_id = c.model_id
 		   AND p.effective_from = (
@@ -76,22 +76,23 @@ func (d Deps) ListPlatformModels(c *gin.Context) {
 
 	items := make([]gin.H, 0)
 	for rows.Next() {
-		var modelID, vendor, displayName, region, capabilities, status string
+		var modelID, vendor, displayName, region, capabilities, kind, status string
 		var contextTokens, externalOnly int64
-		var input, output, markup, effectiveFrom sql.NullInt64
+		var input, output, image, markup, effectiveFrom sql.NullInt64
 		if err := rows.Scan(&modelID, &vendor, &displayName, &region, &capabilities, &contextTokens,
-			&status, &externalOnly, &input, &output, &markup, &effectiveFrom); err != nil {
+			&kind, &status, &externalOnly, &input, &output, &image, &markup, &effectiveFrom); err != nil {
 			d.internalError(c, "scan platform models failed", err)
 			return
 		}
 		items = append(items, gin.H{
 			"model_id": modelID, "vendor": vendor, "display_name": displayName,
 			"region": region, "capabilities": capabilities, "context_tokens": contextTokens,
-			"status": status, "external_only": externalOnly != 0,
-			"input_micro_per_1m":  platformNullableInt64(input),
-			"output_micro_per_1m": platformNullableInt64(output),
-			"markup_bp":           platformNullableInt64(markup),
-			"effective_from":      platformNullableInt64(effectiveFrom),
+			"kind": kind, "status": status, "external_only": externalOnly != 0,
+			"input_micro_per_1m":   platformNullableInt64(input),
+			"output_micro_per_1m":  platformNullableInt64(output),
+			"image_micro_per_call": platformNullableInt64(image),
+			"markup_bp":            platformNullableInt64(markup),
+			"effective_from":       platformNullableInt64(effectiveFrom),
 		})
 	}
 	c.JSON(http.StatusOK, gin.H{"items": items})
@@ -351,24 +352,45 @@ func (d Deps) ReviewPlatformCapability(c *gin.Context) {
 		return
 	}
 
+	// 能力状态与技能版本必须一起变更：运行时只执行 approved 版本，
+	// 只改能力会让技能「已上架但无法执行」。
+	tx, err := d.DB.BeginTx(ctx, nil)
+	if err != nil {
+		d.internalError(c, "review capability failed", err)
+		return
+	}
+	defer tx.Rollback()
+
 	now := time.Now().UnixMilli()
 	if action == "approve" {
-		_, err = d.DB.ExecContext(ctx,
+		_, err = tx.ExecContext(ctx,
 			`UPDATE dev_skill_defs
 			    SET status = 'approved', approved_at = ?, review_note = NULL, updated_at = ?
 			  WHERE id = ?`, now, now, id)
+		if err == nil {
+			_, err = tx.ExecContext(ctx,
+				"UPDATE dev_skill_versions SET status = 'approved' WHERE skill_id = ? AND status = 'submitted'", id)
+		}
 		status = "approved"
 	} else {
 		if note == "" {
 			note = "审核未通过，请按反馈修改后重新提交"
 		}
-		_, err = d.DB.ExecContext(ctx,
+		_, err = tx.ExecContext(ctx,
 			`UPDATE dev_skill_defs
 			    SET status = 'rejected', review_note = ?, updated_at = ?
 			  WHERE id = ?`, note, now, id)
+		if err == nil {
+			_, err = tx.ExecContext(ctx,
+				"UPDATE dev_skill_versions SET status = 'rejected' WHERE skill_id = ? AND status = 'submitted'", id)
+		}
 		status = "rejected"
 	}
 	if err != nil {
+		d.internalError(c, "review capability failed", err)
+		return
+	}
+	if err = tx.Commit(); err != nil {
 		d.internalError(c, "review capability failed", err)
 		return
 	}
@@ -522,7 +544,7 @@ func (d Deps) ListPlatformRequests(c *gin.Context) {
 	args2 := append(append([]any{}, args...), pageSize, offset)
 	rows, err := d.DB.QueryContext(ctx,
 		`SELECT id, user_id, key_id, source, requested_model, resolved_model,
-			prompt_tokens, completion_tokens, cost_micro, price_micro, latency_ms, status,
+			prompt_tokens, completion_tokens, image_count, cost_micro, price_micro, latency_ms, status,
 			error_code, estimated, created_at
 		 FROM platform_requests WHERE `+cond+`
 		 ORDER BY created_at DESC, id ASC LIMIT ? OFFSET ?`, args2...)
@@ -536,10 +558,10 @@ func (d Deps) ListPlatformRequests(c *gin.Context) {
 	for rows.Next() {
 		var id, userID, source, requestedModel, resolvedModel, status string
 		var keyID, errorCode sql.NullString
-		var promptTokens, completionTokens, cost, price, latencyMS, createdAt int64
+		var promptTokens, completionTokens, imageCount, cost, price, latencyMS, createdAt int64
 		var estimated int64
 		if err := rows.Scan(&id, &userID, &keyID, &source, &requestedModel, &resolvedModel,
-			&promptTokens, &completionTokens, &cost, &price, &latencyMS, &status,
+			&promptTokens, &completionTokens, &imageCount, &cost, &price, &latencyMS, &status,
 			&errorCode, &estimated, &createdAt); err != nil {
 			d.internalError(c, "scan platform requests failed", err)
 			return
@@ -548,7 +570,8 @@ func (d Deps) ListPlatformRequests(c *gin.Context) {
 			"id": id, "user_id": userID, "key_id": platformNullableString(keyID),
 			"source": source, "requested_model": requestedModel, "resolved_model": resolvedModel,
 			"prompt_tokens": promptTokens, "completion_tokens": completionTokens,
-			"cost_micro": cost, "price_micro": price, "latency_ms": latencyMS,
+			"image_count": imageCount,
+			"cost_micro":  cost, "price_micro": price, "latency_ms": latencyMS,
 			"status": status, "error_code": platformNullableString(errorCode),
 			"estimated": estimated != 0, "created_at": createdAt,
 		})
@@ -637,16 +660,18 @@ func (d Deps) ListPlatformUsage(c *gin.Context) {
 }
 
 type putPlatformModelRequest struct {
-	ModelID          string `json:"model_id"`
-	Vendor           string `json:"vendor"`
-	DisplayName      string `json:"display_name"`
-	Region           string `json:"region"`
-	Capabilities     string `json:"capabilities"`
-	ContextTokens    int64  `json:"context_tokens"`
-	Status           string `json:"status"`
-	InputMicroPer1M  int64  `json:"input_micro_per_1m"`
-	OutputMicroPer1M int64  `json:"output_micro_per_1m"`
-	MarkupBP         int64  `json:"markup_bp"`
+	ModelID           string `json:"model_id"`
+	Vendor            string `json:"vendor"`
+	DisplayName       string `json:"display_name"`
+	Region            string `json:"region"`
+	Capabilities      string `json:"capabilities"`
+	ContextTokens     int64  `json:"context_tokens"`
+	Kind              string `json:"kind"`
+	Status            string `json:"status"`
+	InputMicroPer1M   int64  `json:"input_micro_per_1m"`
+	OutputMicroPer1M  int64  `json:"output_micro_per_1m"`
+	ImageMicroPerCall int64  `json:"image_micro_per_call"`
+	MarkupBP          int64  `json:"markup_bp"`
 }
 
 // PutPlatformModel POST /api/v1/platform/models/upsert（仅 super_admin）
@@ -665,18 +690,41 @@ func (d Deps) PutPlatformModel(c *gin.Context) {
 	}
 	req.Vendor = strings.TrimSpace(req.Vendor)
 	req.DisplayName = strings.TrimSpace(req.DisplayName)
+	req.Kind = strings.TrimSpace(req.Kind)
 	req.Status = strings.TrimSpace(req.Status)
+	if req.Kind == "" {
+		req.Kind = "chat"
+	}
 	if req.Vendor == "" || req.DisplayName == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad_request", "message": "vendor 与 display_name 不能为空"})
 		return
 	}
-	if req.ContextTokens <= 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "bad_context_tokens", "message": "context_tokens 必须大于 0"})
+	if req.Kind != "chat" && req.Kind != "image" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "bad_kind", "message": "kind 只允许 chat 或 image"})
 		return
 	}
-	if req.InputMicroPer1M < 0 || req.OutputMicroPer1M < 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "bad_price", "message": "价格不能为负数"})
-		return
+	if req.Kind == "image" {
+		if req.ContextTokens < 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "bad_context_tokens", "message": "context_tokens 不能为负数"})
+			return
+		}
+		if req.ImageMicroPerCall <= 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "bad_price", "message": "图片模型必须配置按张成本"})
+			return
+		}
+	} else {
+		if req.ContextTokens <= 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "bad_context_tokens", "message": "context_tokens 必须大于 0"})
+			return
+		}
+		if req.InputMicroPer1M < 0 || req.OutputMicroPer1M < 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "bad_price", "message": "价格不能为负数"})
+			return
+		}
+		if req.ImageMicroPerCall != 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "bad_price", "message": "文本模型的按张成本必须为 0"})
+			return
+		}
 	}
 	if req.MarkupBP < 1000 || req.MarkupBP > 3000 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "bad_markup", "message": "markup_bp 必须在 1000-3000 之间"})
@@ -699,26 +747,27 @@ func (d Deps) PutPlatformModel(c *gin.Context) {
 
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO platform_model_catalog
-		 (model_id, vendor, display_name, region, capabilities, context_tokens, status, external_only)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, 0)
+		 (model_id, vendor, display_name, region, capabilities, context_tokens, kind, status, external_only)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)
 		 ON DUPLICATE KEY UPDATE vendor = VALUES(vendor), display_name = VALUES(display_name),
 		   region = VALUES(region), capabilities = VALUES(capabilities),
-		   context_tokens = VALUES(context_tokens), status = VALUES(status)`,
+		   context_tokens = VALUES(context_tokens), kind = VALUES(kind), status = VALUES(status)`,
 		modelID, req.Vendor, req.DisplayName, req.Region, req.Capabilities,
-		req.ContextTokens, req.Status); err != nil {
+		req.ContextTokens, req.Kind, req.Status); err != nil {
 		d.internalError(c, "upsert platform model failed", err)
 		return
 	}
 
 	now := time.Now().UnixMilli()
-	var curInput, curOutput, curMarkup int64
+	var curInput, curOutput, curImage, curMarkup int64
 	err = tx.QueryRowContext(ctx,
-		`SELECT input_micro_per_1m, output_micro_per_1m, markup_bp FROM platform_model_price
+		`SELECT input_micro_per_1m, output_micro_per_1m, image_micro_per_call, markup_bp FROM platform_model_price
 		 WHERE model_id = ? AND effective_from <= ?
 		 ORDER BY effective_from DESC LIMIT 1`, modelID, now).
-		Scan(&curInput, &curOutput, &curMarkup)
+		Scan(&curInput, &curOutput, &curImage, &curMarkup)
 	priceChanged := errors.Is(err, sql.ErrNoRows) ||
-		(err == nil && (curInput != req.InputMicroPer1M || curOutput != req.OutputMicroPer1M || curMarkup != req.MarkupBP))
+		(err == nil && (curInput != req.InputMicroPer1M || curOutput != req.OutputMicroPer1M ||
+			curImage != req.ImageMicroPerCall || curMarkup != req.MarkupBP))
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		d.internalError(c, "read current platform price failed", err)
 		return
@@ -726,9 +775,9 @@ func (d Deps) PutPlatformModel(c *gin.Context) {
 	if priceChanged {
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO platform_model_price
-			 (model_id, input_micro_per_1m, output_micro_per_1m, markup_bp, effective_from)
-			 VALUES (?, ?, ?, ?, ?)`,
-			modelID, req.InputMicroPer1M, req.OutputMicroPer1M, req.MarkupBP, now); err != nil {
+			 (model_id, input_micro_per_1m, output_micro_per_1m, image_micro_per_call, markup_bp, effective_from)
+			 VALUES (?, ?, ?, ?, ?, ?)`,
+			modelID, req.InputMicroPer1M, req.OutputMicroPer1M, req.ImageMicroPerCall, req.MarkupBP, now); err != nil {
 			d.internalError(c, "append platform price failed", err)
 			return
 		}

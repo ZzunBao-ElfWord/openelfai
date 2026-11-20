@@ -1,0 +1,12 @@
+# 仅本地模拟器调试用：把三个闭源分享插件替换为纯 Dart stub。
+# 这三个 SDK 缺 arm64 模拟器切片，在 Apple Silicon 的 iOS 26+ 模拟器上无法编译。
+# 删除本文件即可恢复 pubspec.yaml 中的真实插件路径。
+dependency_overrides:
+  openelf_douyin_share:
+    path: ../../../sim_stubs/openelf_douyin_share
+  openelf_wechat_share:
+    path: ../../../sim_stubs/openelf_wechat_share
+  openelf_kwai_share:
+    path: ../../../sim_stubs/openelf_kwai_share
+  shared_preferences_android: 2.4.28
+  path_provider_android: 2.2.23

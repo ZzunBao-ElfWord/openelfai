@@ -82,7 +82,7 @@ function publicCardWithUrls(card) {
   };
 }
 
-function createCharacterTools({ db }) {
+function createCharacterTools({ db, imageService }) {
   const assetsDir = process.env.CHARACTER_ASSETS_DIR || undefined;
   const store = createCharacterStore({ db, assetsDir });
 
@@ -208,7 +208,7 @@ function createCharacterTools({ db }) {
     },
     {
       name: 'generate_character',
-      description: '为角色卡生成正式形象与缩略图；refine 可选，使用你自己的 API Key 与钱包额度做精修。',
+      description: '为角色卡生成正式形象与缩略图；refine 可选，开启后调用平台 Seedream 精修并落盘替换形象。',
       inputSchema: {
         type: 'object',
         properties: {
@@ -252,11 +252,29 @@ function createCharacterTools({ db }) {
         if (args.refine === true) {
           const refineStarted = Date.now();
           refine = await refineCharacter({
-            db,
+            imageService,
             userId,
             png: result.render.png,
             prompt: buildRefinePrompt(result.card, result.render.traits),
           });
+          if (!refine.skipped) {
+            try {
+              const saved = await store.saveRefinedImage(userId, result.card.id, {
+                buffer: Buffer.from(refine.imageBase64, 'base64'),
+                contentType: refine.contentType,
+              });
+              result.card = saved.card;
+              refine = {
+                skipped: false,
+                model: refine.model,
+                bytes: saved.bytes,
+                costMicro: refine.costMicro,
+                priceMicro: refine.priceMicro,
+              };
+            } catch (_) {
+              refine = { skipped: true, reason: 'persist_failed' };
+            }
+          }
           await safeInsertRun({
             userId, cardId: result.card.id, action: 'refine',
             status: refine.skipped ? 'skipped' : 'success',

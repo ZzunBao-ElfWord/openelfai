@@ -98,14 +98,22 @@ module.exports = {
 
   // 实名核验：服务端权威核验（阿里云实人认证）。
   // ocr 模式一次调用完成「证件照 OCR + 权威源二要素核验」，plain 模式只核验姓名/证件号。
+  // 线上为 Cloudauth 单独申请了 AK；未单独配置时才回落到通用阿里云 AK。
   realname: {
-    enabled: bool('REALNAME_VERIFY_ENABLED', true),
+    enabled: process.env.REALNAME_VERIFY_ENABLED != null
+      ? bool('REALNAME_VERIFY_ENABLED', true)
+      : bool('ALIYUN_CLOUDAUTH_ENABLED', true),
     provider: process.env.REALNAME_PROVIDER || 'aliyun',
     mode: process.env.REALNAME_MODE || 'ocr',
-    endpoint: process.env.REALNAME_ENDPOINT || 'cloudauth.aliyuncs.com',
+    endpoint: process.env.REALNAME_ENDPOINT
+      || process.env.ALIYUN_CLOUDAUTH_ENDPOINT
+      || 'cloudauth.aliyuncs.com',
+    regionId: process.env.ALIYUN_CLOUDAUTH_REGION_ID || 'cn-hangzhou',
     timeoutMs: Number(process.env.REALNAME_TIMEOUT_MS || 20000),
-    accessKeyId: process.env.ALIYUN_ACCESS_KEY_ID || '',
-    accessKeySecret: process.env.ALIYUN_ACCESS_KEY_SECRET || '',
+    accessKeyId: process.env.ALIYUN_CLOUDAUTH_ACCESS_KEY_ID
+      || process.env.ALIYUN_ACCESS_KEY_ID || '',
+    accessKeySecret: process.env.ALIYUN_CLOUDAUTH_ACCESS_KEY_SECRET
+      || process.env.ALIYUN_ACCESS_KEY_SECRET || '',
     maxFailures: Number(process.env.REALNAME_MAX_FAILURES || 5),
     lockHours: Number(process.env.REALNAME_LOCK_HOURS || 24),
   },

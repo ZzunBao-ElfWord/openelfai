@@ -6,6 +6,7 @@ const { changeBalance, fingerprint, fail } = require('./payment_store');
 const { RESOURCE_POLICY, assertResourceAction } = require('./resource_policy');
 const { earningsRows, incomeRisk } = require('./earnings_safety');
 const { moderateText } = require('./compliance');
+const identityPortrait = require('./identity_portrait');
 const { scoreWorldPost, QUALITY_FEED_MIN } = require('./quality');
 const { renderElfAvatar, seedFromId, DEFAULT_WORLD_ASSETS_DIR } = require('./elf_avatar');
 
@@ -63,6 +64,10 @@ const FEED_MAX_SIZE = 30;
 const FEED_SCAN = 1000;
 /// 视频类产出的演示素材（与服务端同域，境内可访问）。
 const SAMPLE_VIDEO_URL = 'https://openelfai.com/app/media/sample.mp4';
+/// 技能执行占位有效期：超过后视为上次执行已中断，允许重新发起。
+const RUN_CLAIM_TTL_MS = 2 * 60 * 1000;
+/// 同进程内正在执行的技能请求：并发重试共用一次执行，避免重复扣费。
+const inflightSkillRuns = new Map();
 
 function toNumber(value) {
   const number = Number(value);
@@ -132,7 +137,7 @@ function devModuleOf(row) {
 async function loadDevModules(db) {
   if (!db) return [];
   const [rows] = await db.execute(
-    `SELECT d.id, d.slug, d.name, d.track, d.kind, d.summary, d.price_diamonds,
+    `SELECT d.id, d.slug, d.name, d.track, d.kind, d.summary, d.price_diamonds, d.developer_id,
             p.real_name AS developer_name
        FROM dev_skill_defs d
        LEFT JOIN platform_developers p ON p.user_id = d.developer_id
@@ -219,6 +224,11 @@ function decodeIdImage(raw, label) {
 /// 确定性派生地址：同一个 seed 永远得到同一个地址。
 function address(seed) {
   return seed.slice(seed.indexOf(':') + 1);
+}
+
+/// 人类侧链地址：与历史数据保持一致的确定性命中（0x + sha256('user:<id>') 前 40 位）。
+function humanAddressFor(userId) {
+  return '0x' + sha256('user:' + userId).slice(0, 40);
 }
 
 function levelOf(echo) {
@@ -367,7 +377,7 @@ function newElf(user, template, id) {
 
 function createCommerceService({ db = null, store, settings, payout = null, payoutQuery = null, realname = null,
   identityPolicy = {}, compliance = null, avatarAssetsDir = DEFAULT_WORLD_ASSETS_DIR, avatarRenderOptions = {},
-  logger = null }) {
+  runModuleSkill = null, logger = null }) {
   // 同一用户同一证件连续失败达到上限后锁定一段时间，避免拿证件号反复试探。
   const identityMaxFailures = Math.max(1, Number(identityPolicy.maxFailures) || 5);
   const identityLockMs = Math.max(1, Number(identityPolicy.lockHours) || 24) * 3600000;
@@ -385,11 +395,11 @@ function createCommerceService({ db = null, store, settings, payout = null, payo
     if (!profile) {
       const id = 'starter_' + user.id.slice(2);
       const elf = newElf(user, { name: '青梧', capacity: 4, learned: ['sharp', 'rhythm'], serial: '#' + id.slice(-8) }, id);
-      profile = { activeElfId: id, revision: 1, humanAddress: address('user:' + user.id) };
+      profile = { activeElfId: id, revision: 1, humanAddress: humanAddressFor(user.id) };
       await tx.put('elf', id, elf, { owner: user.id });
       await tx.put('profile', user.id, profile, { owner: user.id });
-    } else if (!profile.humanAddress) {
-      profile.humanAddress = address('user:' + user.id);
+    } else if (!profile.humanAddress || !/^0x[0-9a-fA-F]{40}$/.test(String(profile.humanAddress))) {
+      profile.humanAddress = humanAddressFor(user.id);
       await tx.put('profile', user.id, profile, { owner: user.id });
     }
     return profile;
@@ -657,7 +667,8 @@ function createCommerceService({ db = null, store, settings, payout = null, payo
         comments: comments.map((row) => ({ id: row.id, postId: row.postId, authorLabel: row.authorLabel,
           text: row.text, time: timeAgoLabel(row.time), isMine: row.userId === user.id })),
         books: books.map((book) => ({ id: book.id, moduleId: book.moduleId,
-          ownerAddress: user.id, mintedAt: book.mintedAt })),
+          ownerAddress: profile?.humanAddress || humanAddressFor(user.id),
+          mintedAt: book.mintedAt })),
         elves: [...assets.values()].map((elf) => ({ ...decayAttention(elf),
           isMine: elf.ownerId === user.id && elf.status === 'owned',
           earningsYuan: elf.ownerId === user.id ? (earningsByElf.get(elf.id) || 0) / 100 : 0 })),
@@ -863,6 +874,73 @@ function createCommerceService({ db = null, store, settings, payout = null, payo
       return row ? [1, 8, DEV_TRACK_KINDS[row.track] || 'text'] : null;
     };
     const { type, requestId } = body;
+    // 开发者技能运行时：先真正执行沙箱代码，再把结果交给发布流程。
+    // 单独成一个动作，避免把 8 秒沙箱执行包进扣费事务里长时间持有锁。
+    if (type === 'run_module') {
+      if (typeof runModuleSkill !== 'function') throw fail(503, 'SKILL_RUNTIME_UNAVAILABLE', '技能执行服务暂不可用');
+      const module = devById.get(body.moduleId);
+      if (!module || module.kind !== 'skill') throw fail(400, 'INVALID_MODULE', '该技能暂不支持执行');
+      const hash = fingerprint({
+        type, moduleId: body.moduleId, elfId: body.elfId,
+        topic: body.topic, input: body.input,
+      });
+      const receiptId = user.id + ':' + requestId;
+      const claimKey = env + ':' + receiptId;
+      const cached = await store.transaction(env, (tx) => tx.get('request', receiptId, true));
+      if (cached) {
+        if (cached.hash !== hash) throw fail(409, 'REQUEST_REUSED', '操作编号已用于其他请求');
+        if (cached.state === 'pending') {
+          // 同一请求正在执行：同进程复用这次执行，跨进程短暂返回「执行中」。
+          if (Date.now() - (Number(cached.startedAt) || 0) < RUN_CLAIM_TTL_MS) {
+            if (inflightSkillRuns.has(claimKey)) return inflightSkillRuns.get(claimKey);
+            throw fail(429, 'RUN_IN_PROGRESS', '技能正在执行，请稍候');
+          }
+        } else {
+          return { run: cached.run || null };
+        }
+      }
+      const elf = await store.transaction(env, async (tx) => {
+        const row = await tx.get('elf', body.elfId || '', true);
+        return row ? normalizeElf(row) : null;
+      });
+      if (!elf || elf.ownerId !== user.id) throw fail(409, 'NO_OWNED_ELF', '你没有可操作的 AI');
+      if (!(elf.learnedSkills || []).includes(body.moduleId)) throw fail(409, 'MODULE_NOT_LEARNED', '这只 AI 还没学会该技能');
+      const rawInput = body.input && typeof body.input === 'object' && !Array.isArray(body.input) ? body.input : {};
+      const topic = typeof body.topic === 'string' ? body.topic.slice(0, 1000) : '';
+      const input = {
+        ...rawInput,
+        topic: typeof rawInput.topic === 'string' ? rawInput.topic.slice(0, 1000) : topic,
+        elf: {
+          name: String(elf.name || '').slice(0, 80),
+          persona: String(elf.persona || '').slice(0, 300),
+          fear: String(elf.fear || '').slice(0, 200),
+          habit: String(elf.habit || '').slice(0, 200),
+        },
+      };
+      // 执行前先登记请求编号：同一编号的并发重试只会真正执行一次。
+      const running = inflightSkillRuns.get(claimKey);
+      if (running) return running;
+      const task = (async () => {
+        await store.transaction(env, (tx) => tx.put('request', receiptId,
+          { hash, state: 'pending', startedAt: Date.now() }, { owner: user.id }));
+        let run;
+        try {
+          run = await runModuleSkill({ user, capabilityId: body.moduleId, input });
+        } catch (error) {
+          // 失败不占用编号，用户可用同一编号重试。
+          await store.transaction(env, (tx) => tx.remove('request', receiptId)).catch(() => {});
+          throw error;
+        }
+        await store.transaction(env, (tx) => tx.put('request', receiptId, { hash, run }, { owner: user.id }));
+        return { run };
+      })();
+      inflightSkillRuns.set(claimKey, task);
+      try {
+        return await task;
+      } finally {
+        inflightSkillRuns.delete(claimKey);
+      }
+    }
     const payload = { ...body };
     delete payload.requestId;
     const hash = fingerprint(Object.fromEntries(Object.entries(payload).sort(([a], [b]) => a.localeCompare(b))));
@@ -878,7 +956,10 @@ function createCommerceService({ db = null, store, settings, payout = null, payo
       }
       const wallets = new Map();
       for (const id of [...new Set([user.id, sellerId].filter(Boolean))].sort()) {
-        if (!USER_RE.test(id) || (await tx.user(id))?.status !== 'active') throw fail(404, 'UNKNOWN_OWNER', '该内容暂不支持付费');
+        // 以账号是否存在且 active 为准：平台审核账号的 ID 不是标准用户 ID 格式，
+        // 但同样是数据库里的有效账号，不能因此拒绝免费领取。
+        const owner = await tx.user(id);
+        if (!owner || owner.status !== 'active') throw fail(404, 'UNKNOWN_OWNER', '该内容暂不支持付费');
         wallets.set(id, await tx.lockWallet(id));
       }
       const wallet = wallets.get(user.id);
@@ -921,7 +1002,17 @@ function createCommerceService({ db = null, store, settings, payout = null, payo
         let target;
         if (PHONE_RE.test(value)) target = await tx.userByPhone(value);
         else if (USER_RE.test(value)) target = await tx.user(value);
-        else throw fail(400, 'INVALID_RECIPIENT', '接收方需为11位手机号或站内账号ID，不支持外部钱包');
+        else if (/^0x[0-9a-fA-F]{40}$/.test(value)) {
+          // 人类地址接收：按 profile 里登记的人地址反查账号（派生地址不可逆，只能扫描）。
+          let after = '';
+          for (;;) {
+            const page = await tx.scan('profile', { after, limit: 500 });
+            if (!page.length) break;
+            const hit = page.find((row) => String(row.value?.humanAddress || '').toLowerCase() === value.toLowerCase());
+            if (hit) { target = await tx.user(hit.key); break; }
+            after = page[page.length - 1].key;
+          }
+        } else throw fail(400, 'INVALID_RECIPIENT', '接收方需为11位手机号、站内账号ID或人类地址');
         if (!target || target.status !== 'active') throw fail(404, 'RECIPIENT_NOT_FOUND', '找不到接收方账号');
         return target;
       };
@@ -1110,7 +1201,8 @@ function createCommerceService({ db = null, store, settings, payout = null, payo
         await changeBalance(tx, user.id, wallet, { eventId, type: 'buy_module', amount: -price, spend: true, note: '购入技能书 ' + body.moduleId });
         const bookId = 'bk_' + crypto.randomUUID().replaceAll('-', '');
         await tx.put('book', bookId, { id: bookId, moduleId: body.moduleId, ownerId: user.id,
-          ownerAddress: user.id, mintedAt: new Date().toISOString(), status: 'owned' },
+          ownerAddress: profile.humanAddress || humanAddressFor(user.id),
+          mintedAt: new Date().toISOString(), status: 'owned' },
         { owner: user.id, state: 'owned' });
         if (devRow && db) {
           // 开发者分成同样先进「待结算」，冷静期后转为可提现；并单独记一份平台对账流水。
@@ -1183,6 +1275,16 @@ function createCommerceService({ db = null, store, settings, payout = null, payo
             const module = body.moduleId ? (MODULES[body.moduleId] || devTuple(body.moduleId)) : null;
             if (body.moduleId === 'auto') throw fail(400, 'INVALID_MODULE', '自动中枢不能直接创作');
             if (body.moduleId && (!module || !elf.learnedSkills.includes(body.moduleId))) throw fail(409, 'MODULE_NOT_LEARNED', '技能尚未学会');
+            // 开发者技能发布时带上运行编号，确保作品与一次真实执行一一对应。
+            const runId = typeof body.runId === 'string' && body.runId ? body.runId.slice(0, 64) : null;
+            if (runId) {
+              if (!db) throw fail(503, 'SKILL_RUNTIME_UNAVAILABLE', '技能执行服务暂不可用');
+              const [runRows] = await db.execute(
+                "SELECT id FROM dev_skill_runs WHERE id = ? AND skill_id = ? AND runner_id = ? AND status = 'ok' LIMIT 1",
+                [runId, body.moduleId || '', user.id],
+              );
+              if (!runRows.length) throw fail(409, 'RUN_NOT_FOUND', '执行记录无效，请重新生成');
+            }
             if (body.operation === 'auto_publish') {
               if (!module || !elf.learnedSkills.includes('auto') || !elf.nextAutoPostAt || Date.now() < elf.nextAutoPostAt) throw fail(409, 'AUTO_NOT_DUE', '尚未到自动创作时间');
               elf.nextAutoPostAt = Date.now() + crypto.randomInt(12, 30) * 60000;
@@ -1190,15 +1292,15 @@ function createCommerceService({ db = null, store, settings, payout = null, payo
             if (elf.energy <= 0) throw fail(409, 'NO_ENERGY', 'AI 已休眠，请先注算力');
             if (elf.energy < (module?.[1] || 0)) throw fail(409, 'NO_ENERGY', '算力不足');
             elf.energy -= module?.[1] || 0; elf.works++;
-            const post = { id: 'p_' + requestId, elfId: elf.id, moduleId: body.moduleId || null, kind: module?.[2] || 'text',
-              body: body.body.trim(), timeAgo: '刚刚', views: 0, dwell: 0, replies: 0, likes: 0, collects: 0,
+            // 开发者技能运行时统一按文本发布；图片/视频类输出后续再扩展素材字段。
+            const devSkill = body.moduleId ? devById.get(body.moduleId) : null;
+            const postKind = devSkill ? 'text' : (module?.[2] || 'text');
+            const post = { id: 'p_' + requestId, elfId: elf.id, moduleId: body.moduleId || null, kind: postKind,
+              body: body.body.trim(), runId, timeAgo: '刚刚', views: 0, dwell: 0, replies: 0, likes: 0, collects: 0,
               // 视频/图片/音频的素材由服务端统一指定，避免客户端各自拼装导致信息流空窗。
-              videoUrl: (module?.[2] === 'video') ? SAMPLE_VIDEO_URL : null,
+              videoUrl: (postKind === 'video') ? SAMPLE_VIDEO_URL : null,
               createdAt: new Date().toISOString(), context: '来自 ' + elf.name };
             await tx.put('post', post.id, post, { owner: elf.ownerId, ref: elf.id });
-            if (body.moduleId && devById.has(body.moduleId) && db) {
-              await db.execute('UPDATE dev_skill_defs SET call_count = call_count + 1 WHERE id = ?', [body.moduleId]);
-            }
           } else throw fail(400, 'INVALID_OPERATION', '操作无效');
         }
         await saveElf(elf);
@@ -1290,8 +1392,20 @@ function createCommerceService({ db = null, store, settings, payout = null, payo
       maskedIdNumber: maskIdNumber(idNumber),
       provider: realname.id || 'server_checksum',
       verifiedAt: new Date(now).toISOString(),
-      // 证照不落库：只留摘要，证明本次认证用的就是这两张图。
+      // 国徽面与完整证件号不落库；仅人像面加密留存，供「本人形象」生成作参考图，可随时删除。
       documents: { frontSha256: sha256(frontImage), backSha256: sha256(backImage), stored: false } };
+    try {
+      const saved = await identityPortrait.save(db, user.id, frontImage, identityPortrait.CONSENT_VERSION);
+      record.documents = {
+        frontSha256: saved.sha256,
+        backSha256: sha256(backImage),
+        stored: true,
+        portrait: { mime: saved.mime, bytes: saved.bytes, savedAt: saved.savedAt,
+          consentVersion: identityPortrait.CONSENT_VERSION },
+      };
+    } catch (error) {
+      (logger || console).warn?.({ err: error, userId: user.id }, 'identity portrait save failed');
+    }
     await store.transaction(env, async (tx) => {
       await tx.put('identity', user.id, record, { owner: user.id, state: 'verified' });
       await tx.put('identityLock', user.id, { fingerprint: idFingerprint, failures: 0, lockedUntil: null,
@@ -1300,18 +1414,21 @@ function createCommerceService({ db = null, store, settings, payout = null, payo
     return { identity: { status: record.status, maskedName: record.maskedName,
       maskedIdNumber: record.maskedIdNumber, provider: record.provider, verifiedAt: record.verifiedAt } };
   }
-  /// 轻量读取用户人类侧链地址：只读 profile，不拼快照；未初始化时返回 null。
+  /// 轻量读取用户人类侧链地址：只读 profile，不拼快照；缺失时按确定性规则派生并补写。
   async function characterAddress(user, hint) {
     if (!user || !user.id) throw fail(400, 'INVALID_USER', '缺少用户');
     const env = environment(hint);
     return store.transaction(env, async (tx) => {
       const profile = await tx.get('profile', user.id);
       const value = profile?.humanAddress;
-      // Legacy display identifiers are deterministic hashes, not registered
-      // wallets. Never mint to them merely because they look like 0x addresses.
-      if (typeof value !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(value)
-          || value.toLowerCase() === address('user:' + user.id).toLowerCase()) return null;
-      return value;
+      if (typeof value === 'string' && /^0x[0-9a-fA-F]{40}$/.test(value)) return value;
+      // 未初始化或历史脏数据（如写入 userId）：派生确定性地址并补写，保证可以上链。
+      const derived = humanAddressFor(user.id);
+      if (profile) {
+        profile.humanAddress = derived;
+        await tx.put('profile', user.id, profile, { owner: user.id });
+      }
+      return derived;
     });
   }
 
@@ -1518,10 +1635,40 @@ function createCommerceService({ db = null, store, settings, payout = null, payo
     return rows.filter((row) => row && row.day === target);
   }
 
+  /// 读取人像面参考图：仅本人可用，供「本人形象」生成时作为图片模型输入。
+  /// 每次读取都写一条结构化审计日志，便于追溯敏感信息的使用。
+  async function portraitReference(user, purpose = 'character') {
+    if (!user || !user.id) throw fail(400, 'INVALID_USER', '缺少用户');
+    const portrait = await identityPortrait.load(db, user.id);
+    if (portrait) {
+      (logger || console).info?.(
+        { userId: user.id, purpose, bytes: portrait.buffer.length },
+        'identity portrait read',
+      );
+    }
+    return portrait ? { buffer: portrait.buffer, mime: portrait.mime } : null;
+  }
+
+  /// 删除已留存的人像面：身份认证结果保留，但不再用于后续生成。
+  async function removeIdentityPortrait(user, hint) {
+    if (!user || !user.id) throw fail(400, 'INVALID_USER', '缺少用户');
+    await identityPortrait.remove(db, user.id);
+    const env = environment(hint);
+    await store.transaction(env, async (tx) => {
+      const record = await tx.get('identity', user.id);
+      if (!record?.documents?.stored) return;
+      record.documents = { frontSha256: record.documents.frontSha256,
+        backSha256: record.documents.backSha256, stored: false };
+      await tx.put('identity', user.id, record, { owner: user.id, state: 'verified' });
+    });
+    return { stored: false };
+  }
+
   return { snapshot, listFeed, listChat, recordChat, autoCycle, action, environment, verifyIdentity,
     requestWithdrawal, reviewWithdrawal, reconcileWithdrawal, listWithdrawals, listAllWithdrawals,
     characterAddress, characterBalance, createElfFromCharacter, refundCharacterMint, identityVerified,
-    getElfById, setWorldChatOpen, worldChatUsage, recordWorldChatUsage, recordElfCost, listElfCostDaily };
+    getElfById, setWorldChatOpen, worldChatUsage, recordWorldChatUsage, recordElfCost, listElfCostDaily,
+    portraitReference, removeIdentityPortrait };
 }
 
 module.exports = { createCommerceService, CATALOG, MODULES, MODULE_PRICES, FORGET_COST,

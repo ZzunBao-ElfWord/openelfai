@@ -1,7 +1,14 @@
-﻿<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+﻿<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <!-- 网络权限 -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- 导入素材与保存作品均走系统照片选择器 / MediaStore，不需要旧存储权限。
+         极光推送 SDK 会合并下面两项，这里显式移除，避免应用市场按「存储权限」审核。 -->
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" tools:node="remove" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" tools:node="remove" />
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" tools:node="remove" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" tools:node="remove" />
     <application
         android:label="OpenElf"
         android:name="${applicationName}"
@@ -27,12 +34,16 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
-            <!-- v1.3 站外回流：H5 落地页链接 https://openelfai.com/e/* -->
-            <intent-filter>
+            <!-- v1.3 站外回流：H5 落地页与分享链接
+                 https://openelfai.com/e/*、/share/*、/app/*
+                 autoVerify 配合网站 /.well-known/assetlinks.json 完成域名校验。 -->
+            <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW"/>
                 <category android:name="android.intent.category.DEFAULT"/>
                 <category android:name="android.intent.category.BROWSABLE"/>
                 <data android:scheme="https" android:host="openelfai.com" android:pathPrefix="/e"/>
+                <data android:scheme="https" android:host="openelfai.com" android:pathPrefix="/share"/>
+                <data android:scheme="https" android:host="openelfai.com" android:pathPrefix="/app"/>
             </intent-filter>
         </activity>
         <!-- 站外分发：分享卡片通过 FileProvider 以 content:// 交给第三方 App -->
@@ -61,6 +72,8 @@
         <package android:name="com.eg.android.AlipayGphoneRC" />
         <!-- 站外分发：定向分享到已绑定的第三方 App -->
         <package android:name="com.ss.android.ugc.aweme" />
+        <package android:name="com.ss.android.ugc.aweme.mobile" />
+        <package android:name="com.ss.android.ugc.aweme.lite" />
         <package android:name="com.smile.gifmaker" />
         <package android:name="com.tencent.mm" />
         <package android:name="tv.danmaku.bili" />

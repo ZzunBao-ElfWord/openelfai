@@ -115,3 +115,51 @@ test('校验通过后落盘并发布一条视频动态', async () => {
   const elf = store.objects.get('elf:elf-1');
   assert.equal(elf.works, 4);
 });
+
+/// 构造一个带 PNG 签名的假图片，足够通过魔数校验。
+function fakePng(size = 8 * 1024) {
+  const buffer = Buffer.alloc(size);
+  Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).copy(buffer);
+  return buffer;
+}
+
+test('图片：非图片内容按魔数拒绝', async () => {
+  const { service } = newService(ownedElfStore());
+  await assert.rejects(
+    () => service.publishUserImage({ ...BASE, buffer: Buffer.alloc(8 * 1024) }),
+    (error) => error.code === 'UNSUPPORTED_MEDIA',
+  );
+});
+
+test('图片：超过 10MB 时拒绝', async () => {
+  const { service } = newService(ownedElfStore());
+  await assert.rejects(
+    () => service.publishUserImage({ ...BASE, buffer: fakePng(10 * 1024 * 1024 + 1) }),
+    (error) => error.code === 'FILE_TOO_LARGE',
+  );
+});
+
+test('图片：不能上传到别人的 AI 名下', async () => {
+  const store = ownedElfStore();
+  store.seed('elf', 'elf-2', { id: 'elf-2', ownerId: 'user-2', status: 'owned', works: 0 });
+  const { service } = newService(store);
+  await assert.rejects(
+    () => service.publishUserImage({ ...BASE, elfId: 'elf-2', buffer: fakePng() }),
+    (error) => error.code === 'ELF_NOT_OWNED',
+  );
+});
+
+test('图片：校验通过后落盘并发布一条图片动态', async () => {
+  const store = ownedElfStore();
+  const { service, mediaDir } = newService(store);
+  const { post, reviewState } = await service.publishUserImage({ ...BASE, buffer: fakePng() });
+
+  assert.equal(post.kind, 'image');
+  assert.equal(post.elfId, 'elf-1');
+  assert.equal(post.aiGenerated, true);
+  assert.equal(reviewState, 'pending_review');
+  assert.match(post.imageUrl, /^https:\/\/openelfai\.com\/api\/v1\/world-assets\/videos\/u-[a-f0-9]+\.png$/);
+  assert.equal(fs.existsSync(path.join(mediaDir, path.basename(post.imageUrl))), true);
+  assert.equal(store.objects.get('elf:elf-1').works, 4);
+});
+

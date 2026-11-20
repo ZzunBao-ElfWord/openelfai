@@ -6,11 +6,13 @@ const fs = require('node:fs/promises');
 const parts = require('./parts');
 const render = require('./render');
 const { createCharacterStore } = require('./store');
-const { refineCharacter, buildRefinePrompt } = require('./refine');
+const { refineCharacter, buildRefinePrompt, buildPortraitPrompt } = require('./refine');
+const modelBudget = require('./model_budget');
 const { prepareAndMint, META_FILE_RE } = require('./mint');
 const { createLinkspriteClient } = require('./linksprite');
 
-const ASSET_FILE_RE = /^(char_[a-f0-9]{64}(_thumb)?\.png|batch_[a-f0-9]{32}_sheet\.png)$/;
+const ASSET_FILE_RE = /^(char_[a-f0-9]{64}(_thumb)?\.(png|jpg|webp)|batch_[a-f0-9]{32}_sheet\.png)$/;
+const ASSET_MIME = { png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp' };
 
 function fail(statusCode, code, message) {
   const error = new Error(message);
@@ -70,7 +72,7 @@ function mergeTraits(base, patch) {
   return { ...(base && typeof base === 'object' ? base : {}), ...patch };
 }
 
-function registerCharacterRoutes(app, { db, authenticate, commerce, androidCommerce, chainClient } = {}) {
+function registerCharacterRoutes(app, { db, authenticate, commerce, androidCommerce, chainClient, imageService } = {}) {
   const store = createCharacterStore({
     db,
     assetsDir: process.env.CHARACTER_ASSETS_DIR || undefined,
@@ -122,7 +124,7 @@ function registerCharacterRoutes(app, { db, authenticate, commerce, androidComme
     return { cards };
   });
 
-  // 预览：本地合成缩略图，不落库、不收费。
+  // 预览：本地合成给出结构与稀有度；默认再用图片模型出图覆盖缩略图（失败自动降级）。
   app.post('/api/v1/character/drafts/:id/preview', { bodyLimit: 16 * 1024 }, async (request) => {
     const { user } = await auth(request);
     const card = await store.getCard(user.id, request.params.id);
@@ -133,11 +135,51 @@ function registerCharacterRoutes(app, { db, authenticate, commerce, androidComme
       traits: mergeTraits(card.traits, traits),
       seed: seed === undefined ? card.seed : seed,
     });
+    let thumbDataUrl = `data:image/png;base64,${preview.png.toString('base64')}`;
+    let model = { skipped: true, reason: 'not_requested' };
+    if (request.body?.model !== false) {
+      // 成本护栏：限频 + 每日预算；同一次预览（同一卡、同一 seed）命中缓存不再计费。
+      const budget = await modelBudget.reserve({ db, userId: user.id });
+      if (!budget.ok) {
+        model = { skipped: true, reason: budget.reason, retryAfterMs: budget.retryAfterMs };
+      } else {
+        const effectiveSeed = Number(seed ?? card.seed) || 0;
+        const cacheKey = `${user.id}:${card.id}:${effectiveSeed}:${preview.compositionHash}`;
+        const cached = modelBudget.get(cacheKey);
+        if (cached) {
+          thumbDataUrl = cached.thumbDataUrl;
+          model = { skipped: false, cached: true, model: cached.model };
+        } else {
+          // 身份证授权线：用人像面做参考图，生成更像本人的形象；未留存时降级为本地合成图精修。
+          const portrait = card.source === 'idCard' && commerce?.portraitReference
+            ? await commerce.portraitReference(user, 'character_preview').catch(() => null) : null;
+          const refined = await refineCharacter({
+            imageService: imageService || app.imageService,
+            userId: user.id,
+            png: preview.png,
+            reference: portrait,
+            seed: effectiveSeed,
+            prompt: portrait
+              ? buildPortraitPrompt({ ...card, seed: effectiveSeed },
+                  preview.traits, effectiveSeed % 3)
+              : buildRefinePrompt(card, preview.traits),
+          });
+          if (!refined.skipped) {
+            thumbDataUrl = `data:${refined.contentType};base64,${refined.imageBase64}`;
+            model = { skipped: false, model: refined.model, priceMicro: refined.priceMicro };
+            modelBudget.set(cacheKey, { thumbDataUrl, model: refined.model });
+          } else {
+            model = { skipped: true, reason: refined.reason };
+          }
+        }
+      }
+    }
     return {
-      thumbDataUrl: `data:image/png;base64,${preview.png.toString('base64')}`,
+      thumbDataUrl,
       compositionHash: preview.compositionHash,
       rarity: preview.rarity,
       traits: preview.traits,
+      model,
     };
   });
 
@@ -163,14 +205,41 @@ function registerCharacterRoutes(app, { db, authenticate, commerce, androidComme
     }
 
     let refine = { skipped: true, reason: 'not_requested' };
-    if (request.body?.refine) {
+    // 生成默认走 Seedream 精修；显式传 refine:false 可只保留本地合成（离线/省额度）。
+    if (request.body?.refine !== false) {
       const refineStarted = Date.now();
+      const portrait = result.card.source === 'idCard' && commerce?.portraitReference
+        ? await commerce.portraitReference(user, 'character_generate').catch(() => null) : null;
       refine = await refineCharacter({
-        db,
+        imageService: imageService || app.imageService,
         userId: user.id,
         png: result.render.png,
-        prompt: buildRefinePrompt(result.card, result.render.traits),
+        reference: portrait,
+        seed: Number(result.card.seed) || 0,
+        prompt: portrait
+          ? buildPortraitPrompt(result.card, result.render.traits)
+          : buildRefinePrompt(result.card, result.render.traits),
       });
+      // 精修成功就落盘替换角色卡形象，让后续铸造上链的是精修图；失败保留本地合成图。
+      if (!refine.skipped) {
+        try {
+          const saved = await store.saveRefinedImage(user.id, result.card.id, {
+            buffer: Buffer.from(refine.imageBase64, 'base64'),
+            contentType: refine.contentType,
+          });
+          result.card = saved.card;
+          refine = {
+            skipped: false,
+            model: refine.model,
+            bytes: saved.bytes,
+            costMicro: refine.costMicro,
+            priceMicro: refine.priceMicro,
+          };
+        } catch (error) {
+          app.log?.warn?.({ err: error, cardId: result.card.id }, 'refined image persist failed');
+          refine = { skipped: true, reason: 'persist_failed' };
+        }
+      }
       await safeInsertRun({
         userId: user.id, cardId: result.card.id, action: 'refine',
         status: refine.skipped ? 'skipped' : 'success',
@@ -240,8 +309,9 @@ function registerCharacterRoutes(app, { db, authenticate, commerce, androidComme
     } catch (_) {
       throw fail(404, 'NOT_FOUND', '图片不存在');
     }
+    const ext = path.extname(file).slice(1).toLowerCase();
     return reply
-      .type('image/png')
+      .type(ASSET_MIME[ext] || 'application/octet-stream')
       .header('cache-control', 'public, max-age=31536000, immutable')
       .send(buffer);
   });

@@ -603,3 +603,47 @@ test('转赠在服务端转移所有权与技能，接收方必须有效且不�
   assert.equal(s.commerce.elves.find((e) => e.id === elf.id).ownerLabel, 'A');
   assert.deepEqual(s.commerce.elves.find((e) => e.id === elf.id).learnedSkills, ['sharp', 'rhythm']);
 });
+test('平台审核账号（非标准用户 ID）也能免费领取技能书', async () => {
+  // 审核账号 ID 不符合 u_+32hex，但在 users 表里是 active 账号，不能拒绝免费领取。
+  const AUDIT = { id: 'u_platform_test_2742863fc5a60030', nickname: '审核账号', phone: '13800000003' };
+  const f = fixture();
+  f.store.addUser(AUDIT);
+  await f.action(AUDIT, 'buy_module', { moduleId: 'studio' });
+  const books = [...f.store.inspect().objects.values()]
+    .filter((row) => row.kind === 'book' && row.owner === AUDIT.id);
+  assert.equal(books.length, 1);
+  assert.equal(books[0].value.moduleId, 'studio');
+});
+test('开发者技能书领取：卖方钱包可用、分成落库，不能购买自己的技能', async () => {
+  const DEV = { id: 'u_de0fc5d92892425eb96916173486f07e', nickname: '开发者', phone: '13800000004' };
+  const rows = [{ id: 'dev_accept', slug: 'accept', name: '验收 · 今日计划', track: 'writing', kind: 'skill',
+    summary: '验收文本', price_diamonds: 0, developer_id: DEV.id, developer_name: '陈臻圣' }];
+  const earnings = [];
+  const db = { execute: async (sql, params = []) => {
+    if (sql.includes('FROM dev_skill_defs')) return [rows];
+    if (sql.includes('INSERT INTO dev_earnings')) { earnings.push(params); return [{ affectedRows: 1 }]; }
+    return [{ affectedRows: 1 }];
+  } };
+  const store = memoryStore(); store.addUser(A); store.addUser(DEV);
+  const settings = { enabled: true, sandboxOnly: false, allowSandbox: true,
+    bundleId: 'com.ai.openelf', productsJson: '{}' };
+  const commerce = createCommerceService({ db, store, settings, realname: fakeRealname, identityPolicy,
+    avatarAssetsDir: fs.mkdtempSync(path.join(os.tmpdir(), 'elf-avatar-dev-')),
+    avatarRenderOptions: { width: 64, height: 96, scale: 1, thumbWidth: 32, thumbHeight: 48, thumbScale: 1 } });
+  let seq = 0;
+  const action = (user, type, payload = {}) => commerce.action(user, {
+    requestId: 'request_' + String(++seq).padStart(12, '0'), environment: 'Production', type, ...payload });
+  await action(A, 'buy_module', { moduleId: 'dev_accept' });
+  const state = store.inspect();
+  const books = [...state.objects.values()].filter((row) => row.kind === 'book' && row.owner === A.id);
+  assert.equal(books.length, 1);
+  assert.equal(books[0].value.moduleId, 'dev_accept');
+  // 免费领取不扣钻石，但卖方钱包必须已创建（此前缺 developer_id 会在这里崩溃）。
+  assert.equal(state.wallets.get('Production:' + A.id).diamonds, 0);
+  assert.ok(state.wallets.get('Production:' + DEV.id));
+  // 开发者分成记录使用技能的真实开发者 ID。
+  assert.equal(earnings.length, 1);
+  assert.equal(earnings[0][1], DEV.id);
+  assert.equal(earnings[0][2], 'dev_accept');
+  await assert.rejects(() => action(DEV, 'buy_module', { moduleId: 'dev_accept' }), { code: 'SELF_PURCHASE' });
+});

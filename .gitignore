@@ -88,3 +88,6 @@ coverage/
 *.swp
 *.swo
 *~
+
+# macOS AppleDouble
+._*

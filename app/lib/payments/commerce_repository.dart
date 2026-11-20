@@ -55,6 +55,29 @@ class CommerceRepository {
     );
   }
 
+  /// 上传 AI 生成图片：原始字节走 body，AI 归属与文案走 query。
+  Future<Map<String, dynamic>> uploadImage(
+    String userId,
+    String mode, {
+    required String elfId,
+    required String caption,
+    required List<int> bytes,
+  }) async {
+    if ((await _auth.currentUser)?.id != userId) {
+      throw const AuthException('ACCOUNT_CHANGED', '账号已切换，请重新上传');
+    }
+    final query = Uri(queryParameters: {
+      'environment': mode,
+      'elfId': elfId,
+      'caption': caption,
+      'aiGenerated': 'true',
+    }).query;
+    return _auth.authenticatedUpload(
+      '${ApiConfig.imageUploadPath}?$query',
+      bytes: bytes,
+    );
+  }
+
   /// 设备标识由登录模块统一生成并持久化，回流去重按（设备 + AI）在服务端计算。
   Future<String> deviceId() => _auth.deviceId();
 
@@ -71,6 +94,16 @@ class CommerceRepository {
           'platform': CommerceConfig.android ? 'android' : 'ios',
           ...payload,
         });
+  }
+
+  /// 删除已留存的身份证人像面：认证结果保留，后续生成不再使用本人参考图。
+  Future<Map<String, dynamic>> deleteIdentityPortrait(
+      String userId, String mode) async {
+    if ((await _auth.currentUser)?.id != userId) {
+      throw const AuthException('ACCOUNT_CHANGED', '账号已切换，请重新操作');
+    }
+    return _auth.authenticatedRequest('/api/v1/identity/portrait/delete',
+        timeout: ApiConfig.chatTimeout, body: {'environment': mode});
   }
 
   /// 信息流分页：排序、分页、去重由服务端决定，客户端只按页追加。

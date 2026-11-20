@@ -196,6 +196,60 @@
 
 .cardMuted h2 { color: #6b7280; }
 
+.release {
+  margin-top: 54px;
+  padding-top: 34px;
+  border-top: 1px solid rgba(37, 99, 235, 0.12);
+}
+
+.releaseHead {
+  max-width: 620px;
+}
+
+.releaseTitle {
+  margin: 10px 0 0;
+  font-family: var(--font-display);
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  color: var(--ink);
+}
+
+.releaseDesc {
+  margin: 10px 0 0;
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--ink-faint);
+}
+
+.releaseGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+  margin-top: 22px;
+}
+
+.releaseItem {
+  padding: 18px 20px;
+  border: 1px solid rgba(37, 99, 235, 0.1);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.72);
+}
+
+.releaseItem h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.releaseItem p {
+  margin: 8px 0 0;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--ink-faint);
+}
+
 .foot {
   margin: 38px 0 0;
   font-size: 12.5px;
@@ -225,6 +279,8 @@
   .grid { grid-template-columns: 1fr; gap: 14px; }
   .gridDesktop { grid-template-columns: 1fr; gap: 14px; margin-top: 14px; }
   .card { padding: 22px 20px 18px; }
+  .release { margin-top: 40px; padding-top: 28px; }
+  .releaseGrid { grid-template-columns: 1fr; }
   .foot { margin-top: 30px; }
 }
 

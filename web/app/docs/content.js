@@ -17,24 +17,26 @@ export const DOC_GROUPS = [
 ];
 
 const MANIFEST_SAMPLE = `{
-  "slug": "weather-brief",
-  "name": "天气播报",
-  "track": "knowledge",
-  "summary": "把城市与日期整理成一段当日天气播报文案",
+  "slug": "topic-note",
+  "name": "话题短文",
+  "track": "writing",
+  "summary": "围绕 App 传入的主题和 AI 人设写一段短文",
   "runtime": "node20",
   "models": ["deepseek/deepseek-chat"],
   "pricing": { "book_diamonds": 68 },
   "limits": { "timeout_ms": 8000, "max_llm_calls": 2, "max_input_chars": 2000 }
 }`;
 
-const SOURCE_SAMPLE = `// event.input 为调用方传入的 JSON；ctx.llm.chat 调用平台大模型
+const SOURCE_SAMPLE = `// event.input 由 App 传入：{ topic, elf: { name, persona, fear, habit } }
 exports.handler = async function (event, ctx) {
-  const city = String((event.input && event.input.city) || '上海');
+  const input = event.input || {};
+  const topic = String(input.topic || '今天');
+  const elf = input.elf || {};
   const reply = await ctx.llm.chat([
-    { role: 'system', content: '你是简洁的天气播报员。' },
-    { role: 'user', content: city + ' 今天该怎么穿衣？' }
+    { role: 'system', content: '你是「' + (elf.name || '精灵') + '」，人设：' + (elf.persona || '安静、克制') },
+    { role: 'user', content: topic }
   ], { max_tokens: 400 });
-  return { city, text: reply.content };
+  return { text: reply.content };
 };`;
 
 const CURL_SAMPLE = `curl https://api.openelfai.com/v1/chat/completions \\
@@ -254,7 +256,7 @@ export const DOCS = {
       {
         type: 'note',
         text:
-          '`event.input` 为调用方传入的 JSON；`ctx.llm.chat(messages, options)` 返回 `{ content, usage, model }`。'
+          '`event.input` 由 App 传入 `{ topic, elf }`；返回 `{ text }` 会直接成为作品正文。`ctx.llm.chat(messages, options)` 返回 `{ content, usage, model }`。'
       },
       { type: 'h2', text: '沙箱限制' },
       {

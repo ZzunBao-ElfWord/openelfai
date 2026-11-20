@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.openelf.app",
+      "sha256_cert_fingerprints": [
+        "A0:2E:1A:5D:E7:32:10:DB:92:B6:D2:E4:B5:B6:8E:58:80:49:15:AF:28:3F:76:B8:6F:D8:2B:E9:B2:68:E1:D4"
+      ]
+    }
+  }
+]

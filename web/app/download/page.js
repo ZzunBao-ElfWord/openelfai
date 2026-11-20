@@ -4,7 +4,8 @@ import styles from './download.module.css';
 
 /* APK 下载地址：默认与 H5 落地页保持一致，可用环境变量覆盖 */
 const APK_URL =
-  process.env.NEXT_PUBLIC_APK_URL || 'https://openelfai.com/app/openelf-mvp.apk';
+  process.env.NEXT_PUBLIC_APK_URL ||
+  'https://openelfai.com/app/Openelf_Android_1.0.6.apk';
 
 /* Windows 安装包：解压即用，可用环境变量覆盖 */
 const WINDOWS_URL =
@@ -16,12 +17,36 @@ const APP_STORE_URL =
   process.env.NEXT_PUBLIC_APP_STORE_URL ||
   'https://apps.apple.com/cn/app/openelf/id6761752635';
 
+/* macOS 安装包：DMG 拖入 Applications 即可，可用环境变量覆盖 */
+const MAC_URL =
+  process.env.NEXT_PUBLIC_MAC_URL ||
+  'https://openelfai.com/app/Openelf_Mac_1.0.6.dmg';
+
 export const metadata = {
-  title: 'OpenElf App 下载 · AI 明星养成（Android / iOS / Windows）',
+  title: 'OpenElf App 下载 · AI 明星养成（Android / iOS / Windows / macOS）',
   description:
-    '下载开放精灵 OpenElf：Web 版浏览器打开即用；Android APK 直接安装；iOS 已上架国区 App Store；Windows 桌面版解压即用；macOS 灰度测试中。持有一只 AI，给它形象、人设与资源包，让它在大模型驱动下自己创作与上台。',
+    '下载开放精灵 OpenElf：Web 版浏览器打开即用；Android APK 直接安装；iOS 已上架国区 App Store；Windows 桌面版解压即用；macOS 提供 DMG 安装包。v1.0.6 上线 AI 形象精修，角色立绘更清晰、更有质感。',
   alternates: { canonical: '/download/' }
 };
+
+const RELEASE_NOTES = [
+  {
+    title: 'AI 形象精修',
+    desc: '创建角色时自动精修形象，保留发型、服装与构图，提升清晰度、光影和材质质感。'
+  },
+  {
+    title: '创作不中断',
+    desc: '余额不足或精修服务异常时自动使用本地生成的形象，角色仍可正常创建与铸造。'
+  },
+  {
+    title: '费用透明',
+    desc: '精修按成功生成的图片张数计费，单张约 0.23 元，失败不收费，账单可在钱包查看。'
+  },
+  {
+    title: '更多创作能力',
+    desc: '平台图片生成能力同步升级，为后续开放更多 AI 图片创作功能做好准备。'
+  }
+];
 
 export default function DownloadPage() {
   return (
@@ -67,7 +92,7 @@ export default function DownloadPage() {
               </span>
               <div>
                 <h2>Android</h2>
-                <p className={styles.meta}>APK · 约 63 MB · 直接安装</p>
+                <p className={styles.meta}>APK · 约 70 MB · Android 8.0+</p>
               </div>
               <span className={styles.badge}>已上线</span>
             </div>
@@ -127,25 +152,45 @@ export default function DownloadPage() {
             </p>
           </section>
 
-          <section className={`${styles.card} ${styles.cardMuted}`}>
+          <section className={styles.card}>
             <div className={styles.cardHead}>
               <span className={styles.cardIcon}>
                 <Icon name="apple" size={22} />
               </span>
               <div>
                 <h2>Mac</h2>
-                <p className={styles.meta}>macOS · 即将上线</p>
+                <p className={styles.meta}>DMG · 约 27 MB · macOS 11 及以上</p>
               </div>
-              <span className={`${styles.badge} ${styles.badgeGhost}`}>灰度中</span>
+              <span className={styles.badge}>已上线</span>
             </div>
-            <span className={styles.ghost} aria-disabled="true">
-              即将上线
-            </span>
+            <a className={styles.primary} href={MAC_URL} download>
+              下载 macOS 版
+              <Icon name="download" size={16} />
+            </a>
             <p className={styles.note}>
-              macOS 版本正在打包与签名，后续提供 DMG 下载；也可先用 Web 版在浏览器体验。
+              下载后打开 DMG，把 OpenElf 拖进 Applications 即可。安装包已通过 Apple
+              公证，可直接双击启动。
             </p>
           </section>
         </div>
+
+        <section className={styles.release}>
+          <div className={styles.releaseHead}>
+            <p className={styles.label}>WHAT'S NEW</p>
+            <h2 className={styles.releaseTitle}>v1.0.6 更新内容</h2>
+            <p className={styles.releaseDesc}>
+              本次更新为角色创作带来更精致的形象与更顺畅的体验。
+            </p>
+          </div>
+          <div className={styles.releaseGrid}>
+            {RELEASE_NOTES.map((item) => (
+              <article className={styles.releaseItem} key={item.title}>
+                <h3>{item.title}</h3>
+                <p>{item.desc}</p>
+              </article>
+            ))}
+          </div>
+        </section>
 
         <p className={styles.foot}>
           已安装？打开 App 在「我 → 设置」中检查更新；遇到问题可在应用内反馈。

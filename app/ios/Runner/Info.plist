@@ -69,6 +69,12 @@
 			<key>CFBundleURLSchemes</key>
 			<array><string>awf8w18qtnqq1kum</string></array>
 		</dict>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>openelf-kwai-share</string>
+			<key>CFBundleURLSchemes</key>
+			<array><string>$(OPENELF_KWAI_APP_ID)</string></array>
+		</dict>
 	</array>
 	<key>WechatShareAppID</key><string>$(OPENELF_WECHAT_APP_ID)</string>
 	<key>KwaiShareAppID</key><string>$(OPENELF_KWAI_APP_ID)</string>

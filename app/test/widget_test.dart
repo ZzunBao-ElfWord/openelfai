@@ -295,12 +295,18 @@ void main() {
   });
 
   testWidgets('未登录启动必须进入短信登录，不允许调试绕过', (WidgetTester tester) async {
-    SharedPreferences.setMockInitialValues({});
+    // 已同意隐私政策后的冷启动；首次启动的授权弹窗由 privacy_consent_test 覆盖。
+    SharedPreferences.setMockInitialValues({
+      'openelf.privacy.consent.v1': true,
+    });
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
             const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
             (_) async => null);
     await tester.pumpWidget(const OpenElfApp());
+    // 等待隐私授权状态读取完成后进入 splash。
+    await tester.pump();
+    await tester.pump();
 
     expect(find.text('OpenElf'), findsOneWidget);
 

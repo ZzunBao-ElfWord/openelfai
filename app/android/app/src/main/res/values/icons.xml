@@ -2,6 +2,6 @@
 <resources>
     <!-- 自适应图标底色：与原始图标白色底一致 -->
     <color name="ic_launcher_background">#FFFFFF</color>
-    <!-- 原生启动页底色：应用深海军蓝 -->
-    <color name="launch_background_color">#070B16</color>
+    <!-- 原生启动页底色：与 iOS LaunchScreen 一致的纯白 -->
+    <color name="launch_background_color">#FFFFFF</color>
 </resources>

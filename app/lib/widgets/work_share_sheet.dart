@@ -10,10 +10,13 @@ import 'package:openelf_douyin_share/openelf_douyin_share.dart';
 import '../models/elf.dart';
 import '../services/stage_bind_service.dart';
 import '../sharing/work_material.dart';
+import '../sharing/poster_saver.dart';
 import '../services/platform_api.dart';
+import 'bilibili_article_dialog.dart';
 import 'bilibili_submission_dialog.dart';
 
 enum WorkShareAction {
+  saveAlbum,
   douyin,
   kuaishou,
   wechat,
@@ -47,32 +50,103 @@ class WorkShareHelper {
         if (context.mounted) _message(context, '作品全文已复制');
         return;
       }
-      if (action == WorkShareAction.bilibiliSubmission) {
-        final available = await BilibiliSubmissionDialog.channel.invokeMethod<bool>('available');
-        if (!context.mounted) return;
-        if (available != true) {
-          _message(context, '请在 iPhone 真机上授权并投稿');
-          return;
-        }
-        final enabled = await PlatformApi.instance.bilibiliSubmissionEnabled();
-        if (!context.mounted) return;
-        if (!enabled) {
-          _message(context, 'B站投稿服务暂未启用');
-          return;
-        }
+      if (action == WorkShareAction.saveAlbum) {
         final material = await _loadWithProgress(context, client, post);
-        if (!context.mounted || material?.bytes == null) return;
-        await showDialog<void>(
-          context: context,
-          barrierDismissible: false,
-          builder: (_) => BilibiliSubmissionDialog(
-            video: material!.bytes!,
-            description: post.body,
-          ),
-        );
+        if (material == null || !context.mounted) return;
+        try {
+          final result = material.mime == 'video/mp4'
+              ? await PosterSaver.saveVideo(material.bytes!)
+              : await PosterSaver.save(await _publicationImage(material));
+          if (!context.mounted) return;
+          switch (result) {
+            case PosterSaveResult.gallery:
+              _message(context, '已保存到相册，可在系统相册中查看');
+            case PosterSaveResult.file:
+              _message(context, '已保存到所选位置');
+            case PosterSaveResult.cancelled:
+              break;
+          }
+        } catch (_) {
+          if (context.mounted) _message(context, '保存到相册失败，请稍后重试');
+        }
         return;
       }
-      final douyin = action == WorkShareAction.douyin;
+      // 哔哩哔哩：先让用户选择直连投稿还是交给客户端。
+      // 视频走稿件接口，图文走专栏接口；直连不可用时继续走原有的素材/系统分享。
+      var action2 = action;
+      if (action == WorkShareAction.bilibili) {
+        final isVideo = post.kind == 'video';
+        final submit = await showModalBottomSheet<bool>(
+            context: context,
+            backgroundColor: Theme.of(context).colorScheme.surface,
+            shape: const RoundedRectangleBorder(
+                borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+            builder: (ctx) => _BilibiliChoiceSheet(isVideo: isVideo));
+        if (submit == null || !context.mounted) return;
+        if (submit) {
+          if (isVideo) {
+            final available = await BilibiliSubmissionDialog.channel
+                .invokeMethod<bool>('available');
+            if (!context.mounted) return;
+            if (available != true) {
+              _message(context, '请在 iPhone 真机上授权并投稿');
+              return;
+            }
+            final enabled =
+                await PlatformApi.instance.bilibiliSubmissionEnabled();
+            if (!context.mounted) return;
+            if (!enabled) {
+              _message(context, 'B站投稿服务暂未启用');
+              return;
+            }
+            final material = await _loadWithProgress(context, client, post);
+            if (!context.mounted || material?.bytes == null) return;
+            await showDialog<void>(
+              context: context,
+              barrierDismissible: false,
+              builder: (_) => BilibiliSubmissionDialog(
+                video: material!.bytes!,
+                description: post.body,
+              ),
+            );
+            return;
+          }
+          var available = false;
+          try {
+            available = await BilibiliSubmissionDialog.channel
+                    .invokeMethod<bool>('available') ==
+                true;
+          } catch (_) {}
+          if (!context.mounted) return;
+          if (available) {
+            final enabled =
+                await PlatformApi.instance.bilibiliArticleEnabled();
+            if (!context.mounted) return;
+            if (enabled) {
+              final material = await _loadWithProgress(context, client, post);
+              if (!context.mounted || material == null) return;
+              final image = await _publicationImage(material);
+              if (!context.mounted) return;
+              await showDialog<void>(
+                context: context,
+                barrierDismissible: false,
+                builder: (_) => BilibiliArticleDialog(
+                  image: image,
+                  body: post.body,
+                  link: 'https://openelfai.com/e/?id='
+                      '${Uri.encodeQueryComponent(post.elfId)}',
+                ),
+              );
+              return;
+            }
+            _message(context, 'B站专栏投稿暂未启用，改用系统分享');
+          } else {
+            _message(context, '当前设备不支持B站授权投稿，改用系统分享');
+          }
+        }
+        action2 = WorkShareAction.bilibili;
+      }
+      final douyin = action2 == WorkShareAction.douyin;
       if (douyin) {
         final accepted = await showDialog<bool>(
             context: context,
@@ -116,7 +190,7 @@ class WorkShareHelper {
                   : '抖音未确认交接，请重试；未标记为已发布');
         return;
       }
-      final platform = switch (action) {
+      final platform = switch (action2) {
         WorkShareAction.kuaishou => StagePlatform.kuaishou,
         WorkShareAction.wechat => StagePlatform.wechat,
         WorkShareAction.bilibili => StagePlatform.bilibili,
@@ -125,23 +199,42 @@ class WorkShareHelper {
       if (platform != null &&
           !kIsWeb &&
           defaultTargetPlatform == TargetPlatform.android) {
+        // 快手只有图片/视频接收器，纯文字作品先转成分享卡片图再交接。
+        var bytes = material.bytes;
+        var mime = material.mime;
+        if (bytes == null || bytes.isEmpty) {
+          try {
+            bytes = await _publicationImage(material);
+            mime = 'image/png';
+          } catch (_) {
+            bytes = null;
+          }
+        }
+        if (!context.mounted) return;
         release();
         final status = await StageShareService.shareToApp(
             platform: platform,
             text: material.text,
-            mediaBytes: material.bytes,
-            mimeType: material.mime,
+            mediaBytes: bytes,
+            mimeType: mime,
             title: 'AI 创作作品');
         if (!context.mounted) return;
         if (status == StageShareStatus.ok) {
           _message(context, '已交给${platform.label}，请在该应用中确认；不代表已发布');
           return;
         }
+        // 区分「没装」和「装了但不接收这类素材」，避免误报成未安装。
+        final reason = switch (status) {
+          StageShareStatus.notInstalled => '设备上未检测到${platform.label}。',
+          StageShareStatus.noReceiver => '${platform.label}不支持直接接收这类作品素材。',
+          StageShareStatus.unsupported => '当前平台无法直接交给${platform.label}。',
+          _ => '${platform.label}没有完成这次接收。',
+        };
         final fallback = await showDialog<bool>(
             context: context,
             builder: (ctx) => AlertDialog(
                     title: const Text('未能交给目标平台'),
-                    content: const Text('目标平台未安装或不支持此次素材，是否自行选择系统分享？'),
+                    content: Text('$reason 是否改用系统分享自行选择应用？'),
                     actions: [
                       TextButton(
                           onPressed: () => Navigator.pop(ctx),
@@ -279,58 +372,208 @@ class WorkShareSheet extends StatelessWidget {
   const WorkShareSheet({super.key, this.canSubmitVideo = false});
   final bool canSubmitVideo;
 
-  List<(WorkShareAction, String, String)> get _items {
-    const platforms = [
-      (WorkShareAction.douyin, '抖音', '编辑／发布作品'),
-      (WorkShareAction.kuaishou, '快手', '交接原始素材，需客户端支持'),
-      (WorkShareAction.wechat, '微信', '交给微信确认发送'),
-      (WorkShareAction.bilibili, '哔哩哔哩', '交接素材，不代表已开通投稿权限'),
-    ];
-    bool preferred(WorkShareAction action) =>
-        StageBindService.instance.isBound(StagePlatform.byId(action.name)!);
-    return [
-      if (canSubmitVideo && !kIsWeb &&
-          (defaultTargetPlatform == TargetPlatform.iOS ||
-           defaultTargetPlatform == TargetPlatform.android))
-        (WorkShareAction.bilibiliSubmission, '投稿到哔哩哔哩', '授权账号后提交视频稿件'),
-      ...platforms.where((item) => preferred(item.$1)),
-      ...platforms.where((item) => !preferred(item.$1)),
-      (WorkShareAction.workbuddy, 'WorkBuddy', '通过系统分享自行选择'),
-      (WorkShareAction.system, '系统分享', '选择设备支持的应用'),
-      (WorkShareAction.copy, '复制作品全文', '包含 AI 生成标识和回流链接'),
-    ];
-  }
+  /// 与 iOS 分享面板一致的视觉：主行动是平台大图标，次要行动在下排。
+  /// 状态副标题（已绑定/未绑定等）不展示，避免出现误导性的接入状态。
+  /// 哔哩哔哩只保留一个入口，视频作品的「授权投稿」在点开后再选。
+  List<(WorkShareAction, String, String)> get _primaryItems => [
+        (WorkShareAction.bilibili, '哔哩哔哩', '选择授权投稿或交给客户端'),
+        (WorkShareAction.douyin, '抖音', '编辑／发布作品'),
+        (WorkShareAction.kuaishou, '快手', '交接原始素材，需客户端支持'),
+        (WorkShareAction.wechat, '微信', '交给微信确认发送'),
+        (WorkShareAction.workbuddy, 'WorkBuddy', '通过系统分享自行选择'),
+      ];
+
+  List<(WorkShareAction, String, String)> get _secondaryItems => [
+        (WorkShareAction.saveAlbum, '保存到相册', '存入系统相册，可自行管理'),
+        (WorkShareAction.copy, '复制作品全文', '包含 AI 生成标识和回流链接'),
+        (WorkShareAction.system, '系统分享', '选择设备支持的应用'),
+      ];
 
   @override
   Widget build(BuildContext context) {
-    final items = _items;
-    final colors = Theme.of(context).colorScheme;
     return SafeArea(
       child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(16, 20, 16, 8),
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text('分享这条 AI 作品',
-                style: Theme.of(context).textTheme.titleMedium),
-            const SizedBox(height: 16),
-            LayoutBuilder(
-              builder: (context, constraints) => Wrap(
-                runSpacing: 12,
+            Row(children: [
+              const SizedBox(width: 48),
+              Expanded(
+                child: Text('分享至',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.titleLarge),
+              ),
+              IconButton(
+                key: const ValueKey('work-share-close'),
+                tooltip: '关闭分享',
+                onPressed: () => Navigator.pop(context),
+                icon: const Icon(Icons.close),
+              ),
+            ]),
+            const SizedBox(height: 14),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  for (final (action, label, description) in items)
-                    SizedBox(
-                      width: constraints.maxWidth /
-                          (constraints.maxWidth < 320 ? 3 : 4),
-                      child: _shareTile(context, action, label, description),
-                    ),
+                  for (final (action, label, description) in _primaryItems)
+                    _platformItem(context, action, label, description),
                 ],
               ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 16),
+            const Divider(height: 1),
+            const SizedBox(height: 14),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                for (final (action, label, description) in _secondaryItems)
+                  _utilityItem(context, action, label, description),
+              ],
+            ),
+            const SizedBox(height: 14),
+            Text('仅分享当前作品与所选内容摘要，不会自动发布或绑定账号。',
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodySmall),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 主行动：圆形品牌图标 + 名称，和 iOS 分享面板一致。
+  Widget _platformItem(BuildContext context, WorkShareAction action,
+      String label, String description) {
+    final colors = Theme.of(context).colorScheme;
+    return SizedBox(
+      width: 80,
+      child: Tooltip(
+        message: description,
+        child: InkWell(
+          key: ValueKey('work-share-${action.name}'),
+          borderRadius: BorderRadius.circular(12),
+          onTap: () => Navigator.pop(context, action),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Column(children: [
+              CircleAvatar(
+                radius: 26,
+                backgroundColor: colors.surfaceContainerHighest,
+                child: Image.asset(
+                  'assets/brand/share_${_brandOf(action)}.png',
+                  width: 30,
+                  height: 30,
+                  fit: BoxFit.contain,
+                  excludeFromSemantics: true,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(label, style: const TextStyle(fontSize: 12)),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 次要行动：更小的圆形图标，不带状态。
+  Widget _utilityItem(
+      BuildContext context, WorkShareAction action, String label,
+      String description) {
+    final colors = Theme.of(context).colorScheme;
+    return SizedBox(
+      width: 86,
+      child: Tooltip(
+        message: description,
+        child: InkWell(
+          key: ValueKey('work-share-${action.name}'),
+          borderRadius: BorderRadius.circular(12),
+          onTap: () => Navigator.pop(context, action),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Column(children: [
+              CircleAvatar(
+                radius: 20,
+                backgroundColor: colors.surfaceContainerHighest,
+                child: Icon(
+                  switch (action) {
+                    WorkShareAction.saveAlbum => Icons.download_outlined,
+                    WorkShareAction.copy => Icons.link,
+                    _ => Icons.ios_share,
+                  },
+                  size: 22,
+                  color: colors.primary,
+                ),
+              ),
+              const SizedBox(height: 7),
+              Text(label,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 12)),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+
+  static String _brandOf(WorkShareAction action) => switch (action) {
+        WorkShareAction.bilibiliSubmission => WorkShareAction.bilibili.name,
+        _ => action.name,
+      };
+}
+
+/// 哔哩哔哩的处理方式选择：底部面板，两个带说明的选项，避免三个按钮挤一行。
+/// 视频作品提交视频稿件，非视频作品提交 B 站专栏（图文）。
+class _BilibiliChoiceSheet extends StatelessWidget {
+  const _BilibiliChoiceSheet({required this.isVideo});
+
+  final bool isVideo;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 36,
+              height: 4,
+              decoration: BoxDecoration(
+                color: colors.outlineVariant,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            const SizedBox(height: 16),
+            const Text('哔哩哔哩',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 4),
+            Text('选择这次的处理方式',
+                style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant)),
+            const SizedBox(height: 16),
+            _option(
+              context,
+              icon: Icons.cloud_upload_outlined,
+              title: '授权投稿',
+              subtitle: isVideo
+                  ? '授权 B 站账号，直接提交视频稿件'
+                  : '授权 B 站账号，以 B 站专栏（图文）提交',
+              value: true,
+            ),
+            const SizedBox(height: 10),
+            _option(
+              context,
+              icon: Icons.open_in_new,
+              title: '交给客户端',
+              subtitle: '打开 B 站客户端，由你自行处理',
+              value: false,
+            ),
+            const SizedBox(height: 6),
             TextButton(
               onPressed: () => Navigator.pop(context),
-              style: TextButton.styleFrom(foregroundColor: colors.primary),
               child: const Text('取消'),
             ),
           ],
@@ -339,62 +582,46 @@ class WorkShareSheet extends StatelessWidget {
     );
   }
 
-  Widget _shareTile(
-    BuildContext context,
-    WorkShareAction action,
-    String label,
-    String description,
-  ) {
+  Widget _option(
+    BuildContext context, {
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required bool value,
+  }) {
     final colors = Theme.of(context).colorScheme;
-    final brand = switch (action) {
-      WorkShareAction.bilibiliSubmission => WorkShareAction.bilibili.name,
-      WorkShareAction.system || WorkShareAction.copy => null,
-      _ => action.name,
-    };
-
-    return Tooltip(
-      message: description,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(12),
-        onTap: () => Navigator.pop(context, action),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-          child: Column(
-            children: [
-              Container(
-                width: 42,
-                height: 42,
-                decoration: BoxDecoration(
-                  color: colors.surfaceContainerHighest,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Center(
-                  child: brand == null
-                      ? Icon(
-                          action == WorkShareAction.copy
-                              ? Icons.content_copy
-                              : Icons.ios_share,
-                          size: 22,
-                          color: colors.primary,
-                        )
-                      : Image.asset(
-                          'assets/brand/share_$brand.png',
-                          width: 28,
-                          height: 28,
-                          fit: BoxFit.contain,
-                          excludeFromSemantics: true,
-                        ),
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                label,
-                textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.labelMedium,
-              ),
-            ],
-          ),
+    return InkWell(
+      borderRadius: BorderRadius.circular(14),
+      onTap: () => Navigator.pop(context, value),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: colors.outlineVariant),
         ),
+        child: Row(children: [
+          CircleAvatar(
+            radius: 18,
+            backgroundColor: colors.surfaceContainerHighest,
+            child: Icon(icon, size: 19, color: colors.primary),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title,
+                    style: const TextStyle(
+                        fontSize: 14, fontWeight: FontWeight.w600)),
+                const SizedBox(height: 2),
+                Text(subtitle,
+                    style: TextStyle(
+                        fontSize: 11.5, color: colors.onSurfaceVariant)),
+              ],
+            ),
+          ),
+          Icon(Icons.chevron_right, size: 18, color: colors.onSurfaceVariant),
+        ]),
       ),
     );
   }

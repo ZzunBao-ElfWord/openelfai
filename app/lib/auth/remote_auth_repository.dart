@@ -2,13 +2,14 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../config/api_config.dart';
-import '../push/push_service.dart';
 import '../models/user.dart';
+import '../push/push_service.dart';
 import 'auth_repository.dart';
 
 /// 服务端认证实现：短信验证码登录 + access/refresh 双令牌。
@@ -26,8 +27,11 @@ class RemoteAuthRepository implements AuthRepository {
   static const _kAccessToken = 'openelf.accessToken';
   static const _kRefreshToken = 'openelf.refreshToken';
 
-  final FlutterSecureStorage _secure = const FlutterSecureStorage(
-    aOptions: AndroidOptions(encryptedSharedPreferences: true),
+  final FlutterSecureStorage _secure = FlutterSecureStorage(
+    aOptions: const AndroidOptions(encryptedSharedPreferences: true),
+    mOptions: kDebugMode
+        ? const MacOsOptions(useDataProtectionKeyChain: false)
+        : const MacOsOptions(),
   );
 
   http.Client? _client;

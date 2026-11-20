@@ -13,6 +13,7 @@ const { MEDIA_TABLES } = require('./media/usage');
 const { CIVITAI_FAVORITE_TABLES } = require('./media/civitai_favorites');
 const { APP_CONTENT_TABLES } = require('./app_content');
 const { COMPLIANCE_TABLES } = require('./compliance');
+const { IM_TABLES } = require('./im/tables');
 
 const TABLES = [
   `CREATE TABLE IF NOT EXISTS users (
@@ -104,12 +105,24 @@ const TABLES = [
   ...CIVITAI_FAVORITE_TABLES,
   ...APP_CONTENT_TABLES,
   ...COMPLIANCE_TABLES,
+  ...IM_TABLES,
 ];
 
 // CREATE TABLE IF NOT EXISTS 不会给已存在的生产表补列，这里做幂等迁移。
 const PLATFORM_API_KEY_COLUMN_MIGRATIONS = [
   ['key_cipher', 'ALTER TABLE platform_api_keys ADD COLUMN key_cipher TEXT NULL'],
   ['is_default', 'ALTER TABLE platform_api_keys ADD COLUMN is_default TINYINT(1) NOT NULL DEFAULT 0'],
+];
+
+// 平台模型目录支持图片模型：补 kind、按张成本与图片张数。
+const PLATFORM_MODEL_CATALOG_COLUMN_MIGRATIONS = [
+  ['kind', "ALTER TABLE platform_model_catalog ADD COLUMN kind VARCHAR(16) NOT NULL DEFAULT 'chat'"],
+];
+const PLATFORM_MODEL_PRICE_COLUMN_MIGRATIONS = [
+  ['image_micro_per_call', 'ALTER TABLE platform_model_price ADD COLUMN image_micro_per_call BIGINT UNSIGNED NOT NULL DEFAULT 0'],
+];
+const PLATFORM_REQUESTS_COLUMN_MIGRATIONS = [
+  ['image_count', 'ALTER TABLE platform_requests ADD COLUMN image_count INT UNSIGNED NOT NULL DEFAULT 0'],
 ];
 
 // 创作者收益三档余额：老库已有 earnings_fen，补三列即可。
@@ -156,6 +169,9 @@ async function createPool(config) {
   }
 
   await migrateColumns(pool, 'platform_api_keys', PLATFORM_API_KEY_COLUMN_MIGRATIONS);
+  await migrateColumns(pool, 'platform_model_catalog', PLATFORM_MODEL_CATALOG_COLUMN_MIGRATIONS);
+  await migrateColumns(pool, 'platform_model_price', PLATFORM_MODEL_PRICE_COLUMN_MIGRATIONS);
+  await migrateColumns(pool, 'platform_requests', PLATFORM_REQUESTS_COLUMN_MIGRATIONS);
   await migrateColumns(pool, 'payment_wallet_meta', WALLET_META_COLUMN_MIGRATIONS);
   for (const [table, migrations] of Object.entries(DEV_COLUMN_MIGRATIONS)) {
     await migrateColumns(pool, table, migrations);

@@ -64,6 +64,7 @@ class _ProfilePageState extends State<ProfilePage> {
                           const SizedBox(height: 12),
                           _apiKeyEntry(context),
                           const SizedBox(height: 6),
+                          _marketEntry(context),
                           if (elves.isEmpty)
                             _emptyNftCard(context)
                           else ...[
@@ -471,6 +472,64 @@ class _ProfilePageState extends State<ProfilePage> {
   }
 
   // —— 平台 API Key 入口：AI 对话与外部接入凭据 ——
+
+  Widget _marketEntry(BuildContext context) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => const MarketPage()),
+        ),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: AppColors.strokeSoft),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: AppColors.surfaceAlt,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                alignment: Alignment.center,
+                child: Icon(Icons.storefront_outlined,
+                    size: 18, color: AppColors.cyan),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '市场',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w500,
+                        color: AppColors.text,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '发现更多 AI 与创作者',
+                      style:
+                          TextStyle(fontSize: 10.5, color: AppColors.textMuted),
+                    ),
+                  ],
+                ),
+              ),
+              Icon(Icons.chevron_right, size: 18, color: AppColors.textFaint),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   Widget _apiKeyEntry(BuildContext context) {
     return Material(

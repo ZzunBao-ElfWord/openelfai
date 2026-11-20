@@ -13,9 +13,10 @@ import '../widgets/common.dart';
 
 import 'create_elf_page.dart';
 import 'create_post_sheet.dart';
-import 'elf_chat_page.dart';
+import 'elf_chat_entry.dart';
+import 'im_chat_page.dart';
 import 'login_page.dart';
-import 'market_page.dart';
+import 'messages_page.dart';
 import 'profile_page.dart';
 import 'settings_page.dart';
 import 'video_feed_page.dart';
@@ -24,9 +25,10 @@ import 'wallet_page.dart';
 import 'identity_verify_page.dart';
 import 'elf_works_page.dart';
 import '../push/push_service.dart';
+import '../state/im_state.dart';
 
-/// 主容器：底栏 5 格 —— 世界 / 视频 / 创建（居中）/ 发现 / 我。
-/// 世界与视频是两个独立的站内曝光渠道；「我的 AI」与设置合并进「我」；
+/// 主容器：底栏 5 格 —— 世界 / 视频 / 创建（居中）/ 消息 / 我。
+/// 世界与视频是两个独立的站内曝光渠道；市场入口移入「我」页；
 /// 中间的「创建」不是页面，而是打开 UGC AI 创建流程（创建后可回到「我」）。
 /// 宽屏（>900）采用 WorkBuddy 式「左侧栏 + 宽内容区」，窄屏保留底部导航。
 class HomeShell extends StatefulWidget {
@@ -45,7 +47,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   List<Widget> get _pages => [
         const WorldPage(),
         VideoFeedPage(active: _current == 1),
-        const MarketPage(embedded: true),
+        const MessagesPage(),
         const ProfilePage(),
       ];
 
@@ -59,16 +61,23 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     WidgetsBinding.instance.addPostFrameCallback((_) => _refreshPayments());
     _initAppLinks();
     PushService.instance.addListener(_onPush);
+    ImState.instance.addListener(_onImChanged);
+    unawaited(ImState.instance.start());
     _onPush();
   }
 
   @override
   void dispose() {
     PushService.instance.removeListener(_onPush);
+    ImState.instance.removeListener(_onImChanged);
     _linkSub?.cancel();
     _autoTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  void _onImChanged() {
+    if (mounted) setState(() {});
   }
 
   @override
@@ -104,6 +113,13 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
           break;
         case 'chat':
         case 'elf':
+          if (destination.route == 'chat' && destination.conversationId != null) {
+            page = ImChatPage(
+              conversationId: destination.conversationId!,
+              title: '',
+            );
+            break;
+          }
           final id = destination.elfId!;
           if (!AppState.instance.elves.any((elf) => elf.id == id)) {
             ScaffoldMessenger.of(context)
@@ -111,7 +127,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             return;
           }
           page = destination.route == 'chat'
-              ? ElfChatPage(elfId: id)
+              ? ElfChatEntry(elfId: id)
               : ElfWorksPage(elfId: id);
           break;
       }
@@ -201,7 +217,11 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     return Scaffold(
       backgroundColor: AppColors.bg,
       body: IndexedStack(index: _current, children: _pages),
-      bottomNavigationBar: _BottomBar(current: _current, onTap: _onNavTap),
+      bottomNavigationBar: _BottomBar(
+        current: _current,
+        onTap: _onNavTap,
+        unread: ImState.instance.unreadTotal,
+      ),
     );
   }
 }
@@ -217,7 +237,7 @@ class _SideRail extends StatelessWidget {
     (Icons.public, '世界'),
     (Icons.play_circle_outline, '视频'),
     (Icons.add, '创建'),
-    (Icons.explore_outlined, '发现'),
+    (Icons.chat_bubble_outline, '消息'),
     (Icons.person_outline, '我'),
   ];
 
@@ -306,6 +326,7 @@ class _SideRail extends StatelessWidget {
     final isCreate = i == 2;
     final pageIndex = i < 2 ? i : i - 1;
     final selected = !isCreate && pageIndex == current;
+    final unread = i == 3 ? ImState.instance.unreadTotal : 0;
     final color = isCreate
         ? AppColors.cyan
         : (selected ? AppColors.text : AppColors.textMuted);
@@ -335,6 +356,24 @@ class _SideRail extends StatelessWidget {
                       : (selected ? AppColors.text : AppColors.textSub),
                 ),
               ),
+              if (unread > 0) ...[
+                const Spacer(),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                  decoration: BoxDecoration(
+                    color: AppColors.brand,
+                    borderRadius: BorderRadius.circular(9),
+                  ),
+                  child: Text(
+                    unread > 99 ? '99+' : '$unread',
+                    style: TextStyle(
+                      fontSize: 9,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.onBrand,
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
         ),
@@ -347,7 +386,7 @@ class _SideRail extends StatelessWidget {
       onTap: () {
         AppState.instance.selectElf(elf.id);
         Navigator.of(context).push(
-          MaterialPageRoute(builder: (_) => ElfChatPage(elfId: elf.id)),
+          MaterialPageRoute(builder: (_) => ElfChatEntry(elfId: elf.id)),
         );
       },
       borderRadius: BorderRadius.circular(10),
@@ -510,8 +549,9 @@ class _SideRail extends StatelessWidget {
 class _BottomBar extends StatelessWidget {
   final int current;
   final ValueChanged<int> onTap;
+  final int unread;
 
-  const _BottomBar({required this.current, required this.onTap});
+  const _BottomBar({required this.current, required this.onTap, this.unread = 0});
 
   @override
   Widget build(BuildContext context) {
@@ -520,7 +560,7 @@ class _BottomBar extends StatelessWidget {
       _BarItem(
           icon: Icons.play_circle_outline, label: '视频', semantics: 'AI 视频流'),
       _BarItem(icon: Icons.add, label: '创建', semantics: '创建 AI', create: true),
-      _BarItem(icon: Icons.explore_outlined, label: '发现', semantics: '发现 AI'),
+      _BarItem(icon: Icons.chat_bubble_outline, label: '消息', semantics: '消息'),
       _BarItem(icon: Icons.person_outline, label: '我', semantics: '我的主页'),
     ];
     return SafeArea(
@@ -593,20 +633,49 @@ class _BottomBar extends StatelessWidget {
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Container(
-                        padding: const EdgeInsets.all(6),
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(10),
-                          gradient: selected ? AppColors.brandGradient : null,
-                        ),
-                        child: Icon(
-                          item.icon,
-                          size: 18,
-                          color: selected
-                              ? AppColors.onBrand
-                              : AppColors.textMuted,
-                          semanticLabel: item.semantics,
-                        ),
+                      Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(6),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(10),
+                              gradient:
+                                  selected ? AppColors.brandGradient : null,
+                            ),
+                            child: Icon(
+                              item.icon,
+                              size: 18,
+                              color: selected
+                                  ? AppColors.onBrand
+                                  : AppColors.textMuted,
+                              semanticLabel: item.semantics,
+                            ),
+                          ),
+                          if (i == 3 && unread > 0)
+                            Positioned(
+                              right: -2,
+                              top: -2,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 4, vertical: 1),
+                                decoration: BoxDecoration(
+                                  color: AppColors.brand,
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                      color: AppColors.navBg, width: 1.5),
+                                ),
+                                child: Text(
+                                  unread > 99 ? '99+' : '$unread',
+                                  style: TextStyle(
+                                    fontSize: 8.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.onBrand,
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
                       ),
                       const SizedBox(height: 4),
                       Text(

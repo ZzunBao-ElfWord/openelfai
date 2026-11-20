@@ -10,7 +10,7 @@ import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/work_share_sheet.dart';
 import '../widgets/content_safety.dart';
-import 'elf_chat_page.dart';
+import 'elf_chat_entry.dart';
 import 'login_page.dart';
 
 /// 视频 tab：站内第二个曝光渠道。
@@ -811,7 +811,7 @@ class _VideoFeedPageState extends State<VideoFeedPage> {
                       _vc?.pause();
                       await Navigator.of(context).push(
                         MaterialPageRoute(
-                            builder: (_) => ElfChatPage(elfId: elf.id)),
+                            builder: (_) => ElfChatEntry(elfId: elf.id)),
                       );
                       if (mounted && widget.active) _vc?.play();
                     },

@@ -268,11 +268,46 @@ class _IdentityVerifyPageState extends State<IdentityVerifyPage> {
           ),
         ),
         const SizedBox(height: 16),
-        _noteRow(Icons.badge_outlined, '身份证人像面仅用于生成「本人形象」AI，不公开、不进入信息流。'),
-        _noteRow(Icons.lock_outline, '本地只保留脱敏姓名与证件号，完整号码未留存。'),
+        _noteRow(Icons.badge_outlined, '身份证人像面加密留存，仅用于生成「本人形象」AI，可随时删除，不公开、不进入信息流。'),
+        _noteRow(Icons.lock_outline, '国徽面、完整证件号与姓名不落库，仅保留脱敏结果。'),
         _noteRow(Icons.sync_alt, '授权记录随 AI 转赠转移，接收方需重新完成本人授权。'),
+        const SizedBox(height: 12),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: _confirmDeletePortrait,
+            icon: Icon(Icons.delete_outline,
+                size: 16, color: AppColors.textMuted),
+            label: Text('删除已留存的人像面',
+                style:
+                    TextStyle(fontSize: 12, color: AppColors.textMuted)),
+          ),
+        ),
       ],
     );
+  }
+
+  /// 删除服务端留存的人像面：认证结果保留，之后生成不再以本人照片作参考。
+  Future<void> _confirmDeletePortrait() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('删除已留存的人像面？'),
+        content: const Text('删除后，新生成的「本人形象」将不再以你的证件照作参考；实名认证状态不受影响。'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('取消')),
+          TextButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('删除')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    final error = await AppState.instance.deleteIdentityPortrait();
+    if (!mounted) return;
+    _toast(error ?? '已删除留存的人像面');
   }
 
   // —— 认证表单 ——
@@ -362,7 +397,7 @@ class _IdentityVerifyPageState extends State<IdentityVerifyPage> {
               child: Padding(
                 padding: const EdgeInsets.only(top: 8, right: 4),
                 child: Text(
-                  '我单独同意 OpenElf 采集我的身份证照片、姓名与证件号码等敏感个人信息，并委托阿里云完成 OCR 识别与公安库二要素核验；核验后仅保存脱敏结果，完整信息不落库。我同时授权在创建「本人形象」AI 时使用身份证人像面作为形象生成来源。',
+                  '我单独同意 OpenElf 采集我的身份证照片、姓名与证件号码等敏感个人信息，并委托阿里云完成 OCR 识别与公安库二要素核验；国徽面与完整证件号不落库。我单独同意 OpenElf 加密留存身份证人像面，并委托火山方舟图片模型据此生成「本人形象」AI；我可随时在实名认证页删除该照片，注销账号时同步删除。',
                   style: TextStyle(
                       fontSize: 10.5, height: 1.55, color: AppColors.textSub),
                 ),
@@ -372,7 +407,7 @@ class _IdentityVerifyPageState extends State<IdentityVerifyPage> {
         ),
         const SizedBox(height: 10),
         Text(
-          '核验由阿里云实人认证在服务端完成：先读取证件正反面信息，再与公安权威源比对，仅保存脱敏结果。',
+          '核验由阿里云实人认证在服务端完成：先读取证件正反面信息，再与公安权威源比对；仅人像面加密留存供「本人形象」生成，其余信息只保留脱敏结果。',
           style:
               TextStyle(fontSize: 10, height: 1.5, color: AppColors.textMuted),
         ),

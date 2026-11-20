@@ -75,6 +75,7 @@ const PLATFORM_TABLES = [
     region         VARCHAR(16) NOT NULL,
     capabilities   VARCHAR(128) NOT NULL,
     context_tokens INT NOT NULL,
+    kind           VARCHAR(16) NOT NULL DEFAULT 'chat',
     status         VARCHAR(16) NOT NULL DEFAULT 'active',
     external_only  TINYINT(1) NOT NULL DEFAULT 0
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
@@ -83,9 +84,18 @@ const PLATFORM_TABLES = [
     model_id      VARCHAR(64) NOT NULL,
     input_micro_per_1m  BIGINT UNSIGNED NOT NULL,
     output_micro_per_1m BIGINT UNSIGNED NOT NULL,
+    image_micro_per_call BIGINT UNSIGNED NOT NULL DEFAULT 0,
     markup_bp     INT NOT NULL DEFAULT 1150,
     effective_from BIGINT NOT NULL,
     PRIMARY KEY (model_id, effective_from)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS platform_freezes (
+    request_id   CHAR(36) PRIMARY KEY,
+    user_id      VARCHAR(40) NOT NULL,
+    amount_micro BIGINT UNSIGNED NOT NULL,
+    created_at   BIGINT NOT NULL,
+    INDEX idx_freezes_user (user_id)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 
   `CREATE TABLE IF NOT EXISTS platform_requests (
@@ -97,6 +107,7 @@ const PLATFORM_TABLES = [
     resolved_model  VARCHAR(64) NOT NULL,
     prompt_tokens     INT UNSIGNED NOT NULL DEFAULT 0,
     completion_tokens INT UNSIGNED NOT NULL DEFAULT 0,
+    image_count   INT UNSIGNED NOT NULL DEFAULT 0,
     cost_micro    BIGINT UNSIGNED NOT NULL DEFAULT 0,
     price_micro   BIGINT UNSIGNED NOT NULL DEFAULT 0,
     latency_ms    INT UNSIGNED NOT NULL DEFAULT 0,

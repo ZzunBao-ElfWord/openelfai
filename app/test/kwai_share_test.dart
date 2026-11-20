@@ -36,21 +36,25 @@ void main() {
     binding.defaultBinaryMessenger
         .setMockMethodCallHandler(OpenElfKwaiShare.channel, null);
   });
-  test('待审核AppID留空，不探测或初始化SDK', () async {
-    expect(KwaiShareConfig.appId, isEmpty);
+  test('快手 AppID 已配置，Android 探测 SDK 可用性', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    expect(KwaiShareConfig.appId, 'ks665969795647906754');
+    expect(SocialShareConfig.build.publicAppIds[SocialChannel.kuaishou],
+        'ks665969795647906754');
+    expect(KwaiShareConfig.iosAssociationReady, isTrue);
     expect(
-        SocialShareConfig.build.publicAppIds[SocialChannel.kuaishou], isEmpty);
-    expect(await const KwaiShareAdapter().availability(),
-        ShareAvailability.notConfigured);
-    await expectLater(const KwaiShareAdapter().share(card()), throwsStateError);
-    expect(calls, isEmpty);
+        await const KwaiShareAdapter().availability(), ShareAvailability.ready);
+    expect(calls.map((c) => c.method), ['availability']);
   });
   test('无效ID及iOS关联未部署时不可用', () async {
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
     expect(await const KwaiShareAdapter(appId: 'bad').availability(),
         ShareAvailability.integrationPending);
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
-    expect(await const KwaiShareAdapter(appId: testId).availability(),
+    expect(
+        await const KwaiShareAdapter(
+                appId: testId, iosAssociationReady: false)
+            .availability(),
         ShareAvailability.integrationPending);
     expect(
         await const KwaiShareAdapter(
@@ -147,8 +151,25 @@ void main() {
     expect(ios, contains('response.state isEqual:self.state'));
     expect(ios, isNot(contains('KSAuthRequest')));
     expect(File('ios/Flutter/KwaiShare.xcconfig').readAsStringSync(),
-        matches(RegExp(r'OPENELF_KWAI_APP_ID =\s*$')));
+        contains('OPENELF_KWAI_APP_ID = ks665969795647906754'));
     expect(File('android/gradle.properties').readAsStringSync(),
-        matches(RegExp(r'^OPENELF_KWAI_APP_ID=\s*$', multiLine: true)));
+        contains('OPENELF_KWAI_APP_ID=ks665969795647906754'));
+    expect(File('ios/Runner/Info.plist').readAsStringSync(),
+        contains('openelf-kwai-share'));
+  });
+  test('分享链接已开启 Android App Links 域名校验', () {
+    final manifest =
+        File('android/app/src/main/AndroidManifest.xml').readAsStringSync();
+    expect(manifest, contains('android:autoVerify="true"'));
+    for (final path in ['/e', '/share', '/app']) {
+      expect(manifest, contains('android:pathPrefix="$path"'));
+    }
+    final links =
+        File('../web/public/.well-known/assetlinks.json').readAsStringSync();
+    expect(links, contains('"com.openelf.app"'));
+    expect(
+        links,
+        contains(
+            'A0:2E:1A:5D:E7:32:10:DB:92:B6:D2:E4:B5:B6:8E:58:80:49:15:AF:28:3F:76:B8:6F:D8:2B:E9:B2:68:E1:D4'));
   });
 }

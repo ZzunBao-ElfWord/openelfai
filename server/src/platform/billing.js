@@ -1,6 +1,6 @@
 'use strict';
 const crypto = require('node:crypto');
-const { computeCost, computePrice } = require('./catalog');
+const { computeCost, computePrice, computeImageCost } = require('./catalog');
 
 function safeInt(v) {
   const n = Number(v);
@@ -47,8 +47,10 @@ function createBillingService(pool) {
     }
   }
 
-  async function preauth({ userId, keyId, model, promptTokens, maxTokens, price, markupBp }) {
-    const estCost = computeCost(promptTokens, maxTokens, price);
+  async function preauth({ userId, keyId, model, promptTokens, maxTokens, price, markupBp, kind = 'chat', images = 0 }) {
+    const estCost = kind === 'image'
+      ? computeImageCost(images, price)
+      : computeCost(promptTokens, maxTokens, price);
     const estPrice = computePrice(estCost, markupBp);
     const requestId = crypto.randomUUID();
     const conn = await pool.getConnection();
@@ -64,6 +66,11 @@ function createBillingService(pool) {
         err.statusCode = 402; throw err;
       }
       await conn.execute('UPDATE platform_wallets SET frozen_micro = frozen_micro + ? WHERE user_id = ?', [estPrice, userId]);
+      // 每笔请求单独记冻结，release/settle 只释放自己那一笔，避免并发请求互相清空冻结。
+      await conn.execute(
+        'INSERT INTO platform_freezes (request_id, user_id, amount_micro, created_at) VALUES (?, ?, ?, ?)',
+        [requestId, userId, estPrice, Date.now()],
+      );
       await conn.commit();
       return { requestId, frozen: estPrice };
     } catch (e) {
@@ -74,26 +81,34 @@ function createBillingService(pool) {
     }
   }
 
-  async function settle({ userId, requestId, keyId, promptTokens, completionTokens, resolvedModel, latencyMs, ttftMs = 0, status = 'ok', errorCode = null, estimated = false, price, markupBp }) {
-    const actualCost = computeCost(promptTokens, completionTokens, price);
+  async function settle({ userId, requestId, keyId, promptTokens, completionTokens, resolvedModel, latencyMs, ttftMs = 0, status = 'ok', errorCode = null, estimated = false, price, markupBp, kind = 'chat', images = 0, source = 'external' }) {
+    const actualCost = kind === 'image'
+      ? computeImageCost(images, price)
+      : computeCost(promptTokens, completionTokens, price);
     const actualPrice = computePrice(actualCost, markupBp);
     const conn = await pool.getConnection();
     try {
       await conn.beginTransaction();
-      const [w] = await conn.execute('SELECT balance_micro, frozen_micro FROM platform_wallets WHERE user_id = ? FOR UPDATE', [userId]);
-      const frozen = w[0] ? w[0].frozen_micro : 0;
+      const [f] = await conn.execute(
+        'SELECT amount_micro FROM platform_freezes WHERE request_id = ? AND user_id = ? FOR UPDATE',
+        [requestId, userId],
+      );
+      const frozen = f.length ? Number(f[0].amount_micro) : 0;
       const charge = Math.min(frozen, actualPrice);
-      await conn.execute('UPDATE platform_wallets SET balance_micro = balance_micro - ?, frozen_micro = frozen_micro - ? WHERE user_id = ?',
-        [charge, frozen, userId]);
+      await conn.execute(
+        'UPDATE platform_wallets SET balance_micro = balance_micro - ?, frozen_micro = IF(frozen_micro >= ?, frozen_micro - ?, 0) WHERE user_id = ?',
+        [charge, frozen, frozen, userId],
+      );
+      await conn.execute('DELETE FROM platform_freezes WHERE request_id = ?', [requestId]);
       const [w2] = await conn.execute('SELECT balance_micro FROM platform_wallets WHERE user_id = ?', [userId]);
       await conn.execute(
         'INSERT INTO platform_ledger (user_id, key_id, request_id, type, delta_micro, balance_after, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
         [userId, keyId || null, requestId, 'charge', -charge, w2[0].balance_micro, resolvedModel, Date.now()]
       );
       await conn.execute(
-        `INSERT INTO platform_requests (id, user_id, key_id, source, requested_model, resolved_model, prompt_tokens, completion_tokens, cost_micro, price_micro, latency_ms, ttft_ms, status, error_code, estimated, created_at)
-         VALUES (?, ?, ?, 'external', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [requestId, userId, keyId || null, resolvedModel, resolvedModel, promptTokens, completionTokens, actualCost, actualPrice, latencyMs, ttftMs, status, errorCode, estimated ? 1 : 0, Date.now()]
+        `INSERT INTO platform_requests (id, user_id, key_id, source, requested_model, resolved_model, prompt_tokens, completion_tokens, image_count, cost_micro, price_micro, latency_ms, ttft_ms, status, error_code, estimated, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [requestId, userId, keyId || null, source, resolvedModel, resolvedModel, promptTokens, completionTokens, images, actualCost, actualPrice, latencyMs, ttftMs, status, errorCode, estimated ? 1 : 0, Date.now()]
       );
       await conn.commit();
       return { charged: charge, actualCost, actualPrice };
@@ -109,9 +124,17 @@ function createBillingService(pool) {
     const conn = await pool.getConnection();
     try {
       await conn.beginTransaction();
-      const [w] = await conn.execute('SELECT frozen_micro FROM platform_wallets WHERE user_id = ? FOR UPDATE', [userId]);
-      if (w.length && w[0].frozen_micro > 0) {
-        await conn.execute('UPDATE platform_wallets SET frozen_micro = 0 WHERE user_id = ?', [userId]);
+      const [f] = await conn.execute(
+        'SELECT amount_micro FROM platform_freezes WHERE request_id = ? AND user_id = ? FOR UPDATE',
+        [requestId, userId],
+      );
+      if (f.length) {
+        const amount = Number(f[0].amount_micro);
+        await conn.execute(
+          'UPDATE platform_wallets SET frozen_micro = IF(frozen_micro >= ?, frozen_micro - ?, 0) WHERE user_id = ?',
+          [amount, amount, userId],
+        );
+        await conn.execute('DELETE FROM platform_freezes WHERE request_id = ?', [requestId]);
       }
       await conn.commit();
     } catch (e) {

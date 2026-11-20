@@ -38,6 +38,7 @@ class _BilibiliSubmissionDialogState extends State<BilibiliSubmissionDialog> {
   Uint8List? _cover;
   bool _png = false;
   bool _busy = false;
+  bool _authorizing = false;
   bool _checkBilibili = false;
 
   @override
@@ -78,42 +79,67 @@ class _BilibiliSubmissionDialogState extends State<BilibiliSubmissionDialog> {
   }
 
   Future<void> _authorize() => _run(() async {
-        final code = await BilibiliSubmissionDialog.channel
-            .invokeMethod<String>('authorize');
-        if (!mounted) return;
-        if (code == null || code.isEmpty) {
-          setState(() => _message = '未完成 B 站授权，可关闭或重试。');
-          return;
-        }
-        final result = await _api.authorizeBilibili(code);
-        final categories = result['categories'];
-        if (!mounted) return;
-        if (categories is! List || result['sessionId'] is! String) {
-          throw const PlatformApiException('BILIBILI_CATEGORIES', 'B站分区暂不可用');
-        }
-        final options = <int, String>{};
-        for (final parent in categories.whereType<Map>()) {
-          final children = parent['children'];
-          if (children is! List) continue;
-          for (final child in children.whereType<Map>()) {
-            final id = child['id'];
-            final name = child['name'];
-            if (id is int && id > 0 && name is String) {
-              options[id] = "${parent['name']} · $name";
+        setState(() => _authorizing = true);
+        try {
+          final code = await BilibiliSubmissionDialog.channel
+              .invokeMethod<String>('authorize');
+          if (!mounted) return;
+          if (code == null || code.isEmpty) {
+            setState(() => _message = '未完成 B 站授权，可关闭或重试。');
+            return;
+          }
+          final result = await _api.authorizeBilibili(code);
+          final categories = result['categories'];
+          if (!mounted) return;
+          if (categories is! List || result['sessionId'] is! String) {
+            throw const PlatformApiException(
+                'BILIBILI_CATEGORIES', 'B站分区暂不可用');
+          }
+          final options = <int, String>{};
+          for (final parent in categories.whereType<Map>()) {
+            final children = parent['children'];
+            if (children is! List) continue;
+            for (final child in children.whereType<Map>()) {
+              final id = child['id'];
+              final name = child['name'];
+              if (id is int && id > 0 && name is String) {
+                options[id] = "${parent['name']} · $name";
+              }
             }
           }
+          if (options.isEmpty) {
+            throw const PlatformApiException(
+                'BILIBILI_CATEGORIES', 'B站分区暂不可用');
+          }
+          setState(() {
+            _session = result['sessionId'] as String;
+            _categories
+              ..clear()
+              ..addAll(options);
+            _category = null;
+          });
+        } finally {
+          if (mounted) setState(() => _authorizing = false);
         }
-        if (options.isEmpty) {
-          throw const PlatformApiException('BILIBILI_CATEGORIES', 'B站分区暂不可用');
-        }
-        setState(() {
-          _session = result['sessionId'] as String;
-          _categories
-            ..clear()
-            ..addAll(options);
-          _category = null;
-        });
       });
+
+  /// 取消正在等待的 B 站授权，避免原生回调未到达时对话框被进度条锁死。
+  Future<void> _cancelAuthorize() async {
+    await _cancelNativePending();
+    if (!mounted) return;
+    setState(() {
+      _authorizing = false;
+      _busy = false;
+      _message = '已取消 B 站授权，可重试';
+    });
+  }
+
+  /// 关闭对话框或返回时释放原生侧仍在等待的授权请求。
+  Future<void> _cancelNativePending() async {
+    try {
+      await BilibiliSubmissionDialog.channel.invokeMethod<void>('cancel');
+    } catch (_) {}
+  }
 
   Future<void> _pickCover() => _run(() async {
         final image =
@@ -173,7 +199,10 @@ class _BilibiliSubmissionDialogState extends State<BilibiliSubmissionDialog> {
   Widget build(BuildContext context) {
     final submitted = _resourceId != null;
     return PopScope(
-      canPop: !_busy,
+      canPop: !_busy || _authorizing,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop && _authorizing) _cancelNativePending();
+      },
       child: AlertDialog(
         title: const Text('投稿到哔哩哔哩'),
         content: SingleChildScrollView(
@@ -222,8 +251,16 @@ class _BilibiliSubmissionDialogState extends State<BilibiliSubmissionDialog> {
           ],
         )),
         actions: [
+          if (_authorizing)
+            TextButton(
+                onPressed: _cancelAuthorize, child: const Text('取消授权')),
           TextButton(
-              onPressed: _busy ? null : () => Navigator.pop(context),
+              onPressed: (_busy && !_authorizing)
+                  ? null
+                  : () {
+                      if (_authorizing) _cancelNativePending();
+                      Navigator.pop(context);
+                    },
               child: Text(submitted ? '完成' : '关闭')),
           if (submitted)
             TextButton(

@@ -12,6 +12,7 @@ const { createPool } = require('./db');
 const { createAppleIapService, createAppleVerifier } = require('./apple_iap');
 const { createPaymentStore, changeBalance } = require('./payment_store');
 const { createCommerceService } = require('./commerce');
+const { createDeveloperRuntime } = require('./developer/runtime');
 const { wrapStore, registerCommunity } = require('./community');
 const { createComplianceService, moderateText } = require('./compliance');
 const { createRealnameVerifier } = require('./realname');
@@ -44,6 +45,9 @@ const { createArkVideoClient, createWorldVideoService } = require('./world_video
 const { createWorldUploadService } = require('./world_uploads');
 const { createKnowledgeService, buildContextBlock } = require('./knowledge');
 const { createElfMemory } = require('./elf_memory');
+const { registerIm } = require('./im/routes');
+const { createAgentCrypto } = require('./im/agent_crypto');
+const { createImReplier } = require('./im/reply');
 const { createMcpClient } = require('./mcp/client');
 const { createMcpServerService } = require('./mcp/servers');
 const { registerMcpServerRoutes } = require('./mcp/routes');
@@ -234,8 +238,9 @@ async function buildApp(options = {}) {
   const payoutQuery = alipayGateway?.queryTransfer ? async row => alipayGateway.queryTransfer({
     outTradeNo: row.outTradeNo, amountCents: row.netCents,
   }) : null;
+  const developerRuntime = createDeveloperRuntime({ db });
   const commerce = createCommerceService({ db, store: paymentStore, settings: config.appleIap, payout, payoutQuery,
-    realname, identityPolicy, compliance });
+    realname, identityPolicy, compliance, runModuleSkill: developerRuntime.runSkill });
   const appleIap = createAppleIapService({
     db,
     settings: config.appleIap,
@@ -244,7 +249,7 @@ async function buildApp(options = {}) {
     verifyNotification: options.appleNotificationVerifier,
   });
   const androidCommerce = createCommerceService({ db, store: paymentStore, settings: config.androidCommerce, payout, payoutQuery,
-    realname, identityPolicy, compliance });
+    realname, identityPolicy, compliance, runModuleSkill: developerRuntime.runSkill });
   const alipay = createAlipayService({ store: paymentStore, settings: config.alipay,
     commerceSettings: config.androidCommerce,
     gateway: alipayGateway });
@@ -539,10 +544,14 @@ async function buildApp(options = {}) {
     if (!match) {
       throw fail(401, 'UNAUTHORIZED', '请先登录');
     }
+    return authenticateToken(match[1]);
+  }
 
+  /// WebSocket 握手后客户端用 auth 帧携带同一个 access token，校验逻辑与 HTTP 完全一致。
+  async function authenticateToken(token) {
     let payload;
     try {
-      payload = verifyAccessToken(config.jwtSecret, match[1]);
+      payload = verifyAccessToken(config.jwtSecret, token);
     } catch (_) {
       throw fail(401, 'UNAUTHORIZED', '登录已失效，请重新登录');
     }
@@ -572,6 +581,70 @@ async function buildApp(options = {}) {
   require('./account_deletion').registerAccountDeletion(app, { db, authenticate });
   require('./push_routes').registerPush(app, { db, authenticate,
     settings: options.pushSettings, fetchImpl: options.pushFetch });
+
+  // —— IM：人 + AI 同账号的会话、群聊与实时通道 ——
+  // AI 只读自己的 elf 记录；官方厂商账号没有持有人，但允许被任何人加为好友。
+  const imElves = {
+    async get(elfId) {
+      if (typeof elfId !== 'string' || !elfId) return null;
+      return paymentStore.transaction('Production', (tx) => tx.get('elf', elfId));
+    },
+    async listByOwner(ownerId) {
+      if (!ownerId) return [];
+      const rows = await paymentStore.transaction('Production',
+        (tx) => tx.list('elf', { owner: ownerId, limit: 200 }));
+      return rows.filter((elf) => !elf.isOfficial && elf.status !== 'official');
+    },
+    async listOfficial() {
+      const rows = await paymentStore.transaction('Production', (tx) => tx.list('elf', { limit: 500 }));
+      return rows.filter((elf) => elf.isOfficial === true || elf.status === 'official');
+    },
+  };
+  const imBaseUrl = process.env.PLATFORM_SELF_URL || `http://127.0.0.1:${config.port}`;
+  // AI 参与方密钥由服务端主密钥确定性派生：更换主密钥会让历史密文不可读，
+  // 所以生产环境请通过 IM_AGENT_KEY_SECRET 单独固定一份并妥善备份。
+  const imAgentCrypto = createAgentCrypto({
+    masterSecret: process.env.IM_AGENT_KEY_SECRET || config.jwtSecret,
+    logger: app.log,
+  });
+  const im = registerIm(app, {
+    db,
+    authenticate,
+    authenticateToken,
+    elves: imElves,
+    compliance,
+    moderate: moderateText,
+    agentCrypto: imAgentCrypto,
+    reply: createImReplier({
+      baseUrl: imBaseUrl,
+      getOwnerKey: (ownerId) => getDefaultKeyPlain(db, ownerId),
+      walletOk: async (ownerId) => {
+        const wallet = await readPlatformWallet(db, ownerId);
+        return wallet.balance_micro - wallet.frozen_micro > 0;
+      },
+      logger: app.log,
+    }),
+    push: app.hasDecorator('push') ? app.push : null,
+    memory: {
+      recall: (elfId, userId, text) => elfMemory.recall(elfId, userId, text),
+      buildBlock: (facts) => elfMemory.buildMemoryBlock(facts),
+    },
+    limits: {},
+    logger: app.log,
+  });
+
+  // AI 主动私聊由服务端定时驱动：只对已有 1v1 会话的 AI 生效，受日限额与预算约束。
+  let imTimer = null;
+  if (options.autoRunner !== false && config.nodeEnv !== 'test') {
+    const imInterval = Math.max(Number(options.imIntervalMs) || 60000, 15000);
+    imTimer = setInterval(() => {
+      im.agent.cycle().catch((error) => app.log.error({ err: error }, 'im proactive cycle failed'));
+    }, imInterval);
+    imTimer.unref?.();
+    app.addHook('onClose', async () => {
+      if (imTimer) clearInterval(imTimer);
+    });
+  }
   registerCommunity(app, { store: paymentStore, reviewStore: communityReviewStore,
     authenticate, compliance, reviewToken: process.env.COMMUNITY_REVIEW_TOKEN || '' });
   /// 审核账号预置钻石：保证审核员可以完整体验打赏、购买与AI对话。
@@ -783,6 +856,22 @@ async function buildApp(options = {}) {
   }, async (request) => {
     const { user } = await authenticate(request);
     return worldUploads.publishUserVideo({
+      user,
+      environment: request.query?.environment,
+      elfId: request.query?.elfId,
+      caption: request.query?.caption,
+      aiGenerated: request.query?.aiGenerated,
+      buffer: request.body,
+    });
+  });
+
+  // 人类上传 AI 生成图片：body 为 PNG/JPEG/WebP 原始字节，元信息走 query。
+  app.post('/api/v1/world/image-uploads', {
+    bodyLimit: 10 * 1024 * 1024,
+    config: { rateLimit: { max: 10, timeWindow: '1 minute' } },
+  }, async (request) => {
+    const { user } = await authenticate(request);
+    return worldUploads.publishUserImage({
       user,
       environment: request.query?.environment,
       elfId: request.query?.elfId,
@@ -1063,6 +1152,15 @@ async function buildApp(options = {}) {
       const service = request.body?.platform === 'android' ? androidCommerce : commerce;
       return service.verifyIdentity(user, request.body);
     });
+
+  // 删除已留存的人像面：认证结果保留，后续「本人形象」生成不再使用参考图。
+  const removePortrait = async (request) => {
+    const { user } = await authenticate(request);
+    return commerce.removeIdentityPortrait(user,
+      request.query?.environment || request.body?.environment);
+  };
+  app.delete('/api/v1/identity/portrait', removePortrait);
+  app.post('/api/v1/identity/portrait/delete', removePortrait);
 
   require('./web_captcha').registerWebCaptcha(app, { settings: config.captcha, verifier: captcha });
 
@@ -1494,18 +1592,18 @@ async function buildApp(options = {}) {
   // —— 开发者控制台 ——
 
   // 开发者生态：入驻、技能草稿、沙箱调试（/api/v1/developer/*）。
-  require('./developer/routes').registerDeveloperRoutes(app, { db, authenticate });
+  require('./developer/routes').registerDeveloperRoutes(app, { db, authenticate, runtime: developerRuntime });
 
   // AI 形象内核：配件目录、角色卡草稿、预览、生成与 UGC 铸造（/api/v1/character/*）。
   require('./character/routes').registerCharacterRoutes(app, {
-    db, authenticate, commerce, androidCommerce,
+    db, authenticate, commerce, androidCommerce, imageService: app.imageService,
   });
 
   // 形象运营精修：配件覆盖与批量生成（/internal/ops/character/*，仅运维令牌可访问）。
   require('./character/ops_routes').registerOpsRoutes(app, { db, commerce });
 
   // MCP 连接器：WorkBuddy 等外部客户端用用户自己的 API Key 调用形象工具（/mcp）。
-  require('./mcp/server').registerMcpRoutes(app, { db });
+  require('./mcp/server').registerMcpRoutes(app, { db, imageService: app.imageService });
 
   // 入向 MCP：用户注册外部 MCP Server（App 登录态），对话中由精灵调用其工具。
   registerMcpServerRoutes(app, { authenticate, mcpServers });

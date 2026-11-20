@@ -391,7 +391,7 @@ class _MarketPageState extends State<MarketPage>
         const SizedBox(height: 12),
         _wishCard(),
         const SizedBox(height: 18),
-        _sectionTitle('AI 技能书 · 官方发售', '购买后记入本站账号，学习时消耗，不支持转售',
+        _sectionTitle('AI 技能书 · 官方与开发者', '购买后记入本站账号，学习时消耗，不支持转售',
             trailing: '${state.modules.length} 种'),
         const SizedBox(height: 10),
         ...state.modules.map((m) => Padding(
@@ -664,7 +664,9 @@ class _MarketPageState extends State<MarketPage>
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      '${m.seats} 学习位',
+                      m.dev
+                          ? '开发者 ${m.developerName ?? '已认证'} · ${m.executable ? '沙箱执行' : '声明式配置'}'
+                          : '${m.seats} 学习位',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style:

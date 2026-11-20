@@ -17,6 +17,7 @@ import '../persistence/data_repository.dart';
 import '../payments/commerce_repository.dart';
 import '../services/platform_api.dart';
 import '../services/stage_bind_service.dart';
+import 'im_state.dart';
 
 class AppState extends ChangeNotifier {
   AppState._();
@@ -279,11 +280,16 @@ class AppState extends ChangeNotifier {
     }
     await save();
     notifyListeners();
+    // 登录后立刻接入 IM：WS 需要有效 token，访客态下不会建立连接。
+    ImState.instance.setCurrentUser(user.id);
+    unawaited(ImState.instance.start());
     // 登录后异步刷新真实钱包余额，不阻塞登录流程。
     unawaited(refreshPlatformBalance());
     unawaited(loadFeed(reset: true));
     // 单一真源：登录后即拉取服务端权益快照（AI/技能书/挂单/钱包）。
-    if (CommerceConfig.alipay) unawaited(_ensureCommerceReady());
+    if (CommerceConfig.alipay || CommerceConfig.macos) {
+      unawaited(_ensureCommerceReady());
+    }
   }
 
   /// 从服务端刷新真实钱包余额。失败静默，保留已有值。
@@ -382,6 +388,8 @@ class AppState extends ChangeNotifier {
 
   /// 清掉当前账号的一切本地痕迹，回落到访客态（种子世界里没有「我的 AI」）。
   Future<void> _resetToGuest() async {
+    ImState.instance.stop();
+    ImState.instance.setCurrentUser(null);
     _resetCommerce();
     await _data.clear();
     await _data.init();
@@ -1059,11 +1067,28 @@ class AppState extends ChangeNotifier {
     if (moduleId == 'auto') return '请选择一种创作能力';
     if (topic.length > 1000) return '主题不能超过 1000 字';
 
+    // 开发者上架的代码技能：先在沙箱里真正执行，再把结果发布出去。
+    String? generated;
+    String? runId;
+    if (m.executable && CommerceConfig.enabled) {
+      final result = await _runModuleSkill(
+        elfId: elfId,
+        moduleId: moduleId,
+        topic: topic,
+      );
+      final error = result['error'];
+      if (error is String) return error;
+      generated = result['text'] as String?;
+      runId = result['runId'] as String?;
+    }
+
     final post = _makeMockPost(
       elfId,
       moduleId,
       topic: topic,
       published: publishToWorld,
+      bodyOverride: generated,
+      textOnly: generated != null,
     );
     if (!publishToWorld) {
       // 不发布到世界：作品页可见，视频仍会进视频 Tab。
@@ -1078,6 +1103,73 @@ class AppState extends ChangeNotifier {
         'elfId': elfId,
         'moduleId': moduleId,
         'body': post.body,
+        'runId': runId,
+      });
+      if (error == null) _refreshWorldFeed();
+      return error;
+    }
+    target.works++;
+    posts.insert(0, post);
+    notifyListeners();
+    return null;
+  }
+
+  /// 只执行开发者技能并返回待确认文本：不写作品、不发布。
+  Future<Map<String, dynamic>> previewSkill({
+    required String elfId,
+    required String moduleId,
+    String topic = '',
+  }) async {
+    final target = elf(elfId);
+    if (!target.isMine) return {'error': '你只能指挥自己的 AI'};
+    if (!target.learnedSkills.contains(moduleId)) {
+      return {'error': '它还没学会这个技能，先让它学'};
+    }
+    final m = module(moduleId);
+    if (m == null) return {'error': '能力包不存在'};
+    if (!m.executable) return {'error': '该技能暂不支持预览'};
+    if (!CommerceConfig.enabled) return {'error': '预览需要连接服务端'};
+    if (topic.length > 1000) return {'error': '主题不能超过 1000 字'};
+    return _runModuleSkill(elfId: elfId, moduleId: moduleId, topic: topic);
+  }
+
+  /// 把预览结果保存为作品；publishToWorld=false 时只进它的作品页。
+  Future<String?> publishPreview({
+    required String elfId,
+    required String moduleId,
+    String topic = '',
+    required String body,
+    String? runId,
+    bool publishToWorld = true,
+  }) async {
+    final target = elf(elfId);
+    if (!target.isMine) return '你只能指挥自己的 AI';
+    final m = module(moduleId);
+    if (m == null) return '能力包不存在';
+    final text = body.trim();
+    if (text.isEmpty) return '内容为空，无法保存';
+    if (text.length > 4000) return '内容超过 4000 字，请精简后再发布';
+    final post = _makeMockPost(
+      elfId,
+      moduleId,
+      topic: topic,
+      published: publishToWorld,
+      bodyOverride: text,
+      textOnly: true,
+    );
+    if (!publishToWorld) {
+      target.works++;
+      posts.insert(0, post);
+      notifyListeners();
+      return null;
+    }
+    if (CommerceConfig.enabled) {
+      final error = await _performCommerce('elf_update', {
+        'operation': 'publish',
+        'elfId': elfId,
+        'moduleId': moduleId,
+        'body': post.body,
+        'runId': runId,
       });
       if (error == null) _refreshWorldFeed();
       return error;
@@ -1120,6 +1212,38 @@ class AppState extends ChangeNotifier {
       return error.message;
     } catch (_) {
       return '视频上传失败，请稍后重试';
+    }
+  }
+
+  /// 上传 AI 生成的图片：校验规则与视频一致，服务端同样先进入人工复核。
+  Future<String?> uploadAiImage({
+    required String elfId,
+    required String caption,
+    required List<int> bytes,
+  }) async {
+    if (!myElves.any((e) => e.id == elfId)) return '只能上传到你自己的 AI 名下';
+    final text = caption.trim();
+    if (text.isEmpty) return '请填写图片文案';
+    if (text.length > 200) return '文案不能超过 200 字';
+    if (bytes.isEmpty) return '请选择图片文件';
+    final user = currentUser;
+    if (user == null) return '请先登录';
+    final mode = _paymentMode ??
+        (CommerceConfig.android ? CommerceConfig.androidMode : 'production');
+    try {
+      await CommerceRepository.instance.uploadImage(
+        user.id,
+        mode,
+        elfId: elfId,
+        caption: text,
+        bytes: bytes,
+      );
+      _refreshWorldFeed();
+      return null;
+    } on AuthException catch (error) {
+      return error.message;
+    } catch (_) {
+      return '图片上传失败，请稍后重试';
     }
   }
 
@@ -1176,10 +1300,14 @@ class AppState extends ChangeNotifier {
     String moduleId, {
     String topic = '',
     bool published = true,
+    String? bodyOverride,
+    bool textOnly = false,
   }) {
-    final kind = _kindOf[moduleId] ?? 'text';
+    final kind = textOnly ? 'text' : (_kindOf[moduleId] ?? 'text');
     String body;
-    if (topic.isNotEmpty) {
+    if (bodyOverride != null && bodyOverride.trim().isNotEmpty) {
+      body = bodyOverride.trim();
+    } else if (topic.isNotEmpty) {
       final persona = elf(elfId).persona;
       final templates =
           WorldData.publishTemplates[moduleId] ?? WorldData.basicTemplates;
@@ -1828,6 +1956,21 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  /// 删除服务端留存的身份证人像面：认证结果保留，不再用于「本人形象」生成。
+  Future<String?> deleteIdentityPortrait() async {
+    final user = currentUser;
+    if (user == null) return '请先登录';
+    if (!CommerceConfig.enabled) return null;
+    try {
+      final mode = _paymentMode ??
+          (CommerceConfig.android ? CommerceConfig.androidMode : 'production');
+      await CommerceRepository.instance.deleteIdentityPortrait(user.id, mode);
+      return null;
+    } catch (_) {
+      return '删除失败，请稍后重试';
+    }
+  }
+
   // —— UGC：捏形象创建 AI ——
 
   /// 创建一只 UGC AI 的钻石费用（10 钻石 = 1 元）。
@@ -2093,6 +2236,52 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  /// 执行开发者技能：服务端沙箱真正运行代码，返回可直接发布的文本。
+  /// 不走钱包扣钻，但会触发持有者的大模型调用计费，因此只做就绪校验。
+  Future<Map<String, dynamic>> _runModuleSkill({
+    required String elfId,
+    required String moduleId,
+    required String topic,
+  }) async {
+    final user = currentUser;
+    if (user == null) return {'error': '请先登录'};
+    final ready = await _ensureCommerceReady();
+    if (ready != null) return {'error': ready};
+    final mode = _paymentMode;
+    if (mode == null) return {'error': '请先打开钱包，刷新服务端权益'};
+    if (wallet.refundDebt > 0) {
+      return {'error': '请先充值补足 ${wallet.refundDebt} 钻石退款欠额'};
+    }
+    if (!_resourcePolicyReady) {
+      return {'error': '服务端资源规则尚未升级，请先安装 build15 配套补丁'};
+    }
+    try {
+      final response = await CommerceRepository.instance.action(
+        user.id,
+        mode,
+        'run_module',
+        {
+          'elfId': elfId,
+          'moduleId': moduleId,
+          'topic': topic,
+          'input': {'topic': topic},
+        },
+      );
+      final run = response['run'];
+      if (run is Map) {
+        final text = run['text'];
+        if (text is String && text.trim().isNotEmpty) {
+          return {'text': text.trim(), 'runId': run['run_id']?.toString()};
+        }
+      }
+      return {'error': '技能执行完成，但没有返回可发布的内容'};
+    } on AuthException catch (error) {
+      return {'error': error.message};
+    } catch (_) {
+      return {'error': '技能执行失败，请稍后重试'};
+    }
+  }
+
   Future<String?> _performCommerce(
       String type, Map<String, dynamic> payload) async {
     final user = currentUser;
@@ -2125,29 +2314,63 @@ class AppState extends ChangeNotifier {
   /// 互动不扣费，因此不占用 _commerceBusy 操作位，也不做退款欠额拦截。
   Future<String?> _performInteraction(
       String type, Map<String, dynamic> payload, VoidCallback? rollback) async {
-    if (!CommerceConfig.enabled) return null;
     final user = currentUser;
     if (user == null) return null;
-    if (_paymentMode != 'production') {
-      rollback?.call();
-      notifyListeners();
-      return '当前测试环境仅浏览正式公共内容，互动尚未开放';
-    }
-    final mode = _paymentMode ?? CommerceConfig.defaultMode;
-    if (mode == null) {
-      rollback?.call();
-      notifyListeners();
-      return '请先打开钱包，刷新服务端权益';
-    }
+    // 公共内容固定在正式内容库：点赞/评论/收藏/关注与钱包环境解耦。
+    // macOS 没有 StoreKit 钱包、iOS 审核沙盒账号也能正常互动。
+    const contentMode = 'production';
     try {
       final response = await CommerceRepository.instance
-          .action(user.id, mode, type, payload);
-      applyPaymentResponse(user.id, response);
+          .action(user.id, contentMode, type, payload);
+      if (response['mode'] == _paymentMode) {
+        applyPaymentResponse(user.id, response);
+      } else {
+        // 不把正式快照套用到当前钱包环境，只合并互动结果。
+        _applyInteractionState(response['commerce']);
+        notifyListeners();
+      }
       return null;
     } catch (_) {
       rollback?.call();
       notifyListeners();
       return '互动未同步到服务器，请稍后重试';
+    }
+  }
+
+  /// 合并互动结果（关注/点赞/收藏/已读/评论）；不触碰钱包、收益与订单。
+  void _applyInteractionState(dynamic commerce) {
+    if (commerce is! Map) return;
+    void mergeIds(String key, Set<String> target) {
+      final value = commerce[key];
+      if (value is! List) return;
+      target
+        ..clear()
+        ..addAll(value.whereType<String>());
+    }
+
+    mergeIds('following', followed);
+    mergeIds('likedPosts', likedPosts);
+    mergeIds('collectedPosts', collectedPosts);
+    mergeIds('watchedPosts', watchedPosts);
+    final rawComments = commerce['comments'];
+    if (rawComments is List) {
+      comments.clear();
+      for (final item in rawComments) {
+        if (item is! Map) continue;
+        final postId = item['postId'] as String? ?? '';
+        final id = item['id'] as String? ?? '';
+        if (postId.isEmpty || id.isEmpty) continue;
+        comments.putIfAbsent(postId, () => []).add(PostComment(
+              id: id,
+              postId: postId,
+              authorLabel: item['authorLabel'] as String? ?? '',
+              text: item['text'] as String? ?? '',
+              time: _formatCommentTime(item['time'] as String?),
+              isMine: item['isMine'] == true,
+              userId: item['userId'] as String?,
+              authorElfId: item['authorElfId'] as String?,
+            ));
+      }
     }
   }
 
@@ -2335,39 +2558,8 @@ class AppState extends ChangeNotifier {
       ..clear()
       ..addAll(owned);
     // 关注 / 点赞 / 收藏 / 已读 / 评论都以服务端记录为准，本地集合只作镜像。
-    void mergeIds(String key, Set<String> target) {
-      final value = commerce[key];
-      if (value is! List) return;
-      target
-        ..clear()
-        ..addAll(value.whereType<String>());
-    }
-
-    mergeIds('following', followed);
-    mergeIds('likedPosts', likedPosts);
-    mergeIds('collectedPosts', collectedPosts);
-    mergeIds('watchedPosts', watchedPosts);
+    _applyInteractionState(commerce);
     _applyNotices(commerce['notices']);
-    final rawComments = commerce['comments'];
-    if (rawComments is List) {
-      comments.clear();
-      for (final item in rawComments) {
-        if (item is! Map) continue;
-        final postId = item['postId'] as String? ?? '';
-        final id = item['id'] as String? ?? '';
-        if (postId.isEmpty || id.isEmpty) continue;
-        comments.putIfAbsent(postId, () => []).add(PostComment(
-              id: id,
-              postId: postId,
-              authorLabel: item['authorLabel'] as String? ?? '',
-              text: item['text'] as String? ?? '',
-              time: _formatCommentTime(item['time'] as String?),
-              isMine: item['isMine'] == true,
-              userId: item['userId'] as String?,
-              authorElfId: item['authorElfId'] as String?,
-            ));
-      }
-    }
     // 服务端 activeElfId 是「最近操作/买入的那只」，用于自动切换；
     // 没有时回落到第一只自有 AI（转赠出去后自动切到剩下的）。
     final serverActive = commerce['activeElfId'] as String?;

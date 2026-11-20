@@ -9,7 +9,9 @@ const render = require('./render');
 const DEFAULT_ASSETS_DIR = path.join(__dirname, '..', '..', 'assets', 'characters');
 const MAX_GENERATE_ATTEMPTS = 50;
 const MAX_NAME = 64;
+const MAX_REFINED_BYTES = 20 * 1024 * 1024;
 const SOURCES = new Set(['text', 'idCard']);
+const REFINED_EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' };
 
 function characterError(statusCode, code, message) {
   const error = new Error(message);
@@ -255,6 +257,39 @@ function createCharacterStore({
     throw characterError(409, 'COMPOSITION_CONFLICT', '形象组合冲突过多，请更换配件后重试');
   }
 
+  // 精修图落盘替换形象：方舟返回的通常就是 jpeg，直接按真实格式给扩展名。
+  // 缩略图暂与主图共用同一个文件——服务端没有 jpeg 解码器，硬做缩略图会引入新的原生依赖。
+  async function saveRefinedImage(userId, cardId, { buffer, contentType } = {}) {
+    const card = await getCard(userId, cardId);
+    if (card.status === 'minted') {
+      throw characterError(409, 'CARD_LOCKED', '已铸造形象不可替换');
+    }
+    const data = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer || []);
+    if (!data.length) throw characterError(400, 'INVALID_IMAGE', '精修图为空');
+    if (data.length > MAX_REFINED_BYTES) {
+      throw characterError(413, 'IMAGE_TOO_LARGE', '精修图体积超限');
+    }
+    const ext = REFINED_EXT[String(contentType || '')];
+    if (!ext) throw characterError(502, 'REFINE_FORMAT_UNSUPPORTED', '精修图格式不支持');
+
+    const hash = crypto.createHash('sha256').update(data).digest('hex');
+    const imageKey = `char_${hash}.${ext}`;
+    await fs.mkdir(assetsDir, { recursive: true });
+    await fs.writeFile(path.join(assetsDir, imageKey), data);
+    await db.execute(
+      `UPDATE character_cards SET image_key = ?, thumb_key = ?, updated_at = ?
+       WHERE id = ? AND user_id = ?`,
+      [imageKey, imageKey, timestamp(), cardId, userId],
+    );
+    return {
+      card: publicCard(await findCardRow(cardId)),
+      imageKey,
+      thumbKey: imageKey,
+      bytes: data.length,
+      contentType,
+    };
+  }
+
   async function insertRun({
     userId, cardId = null, action, status, costMicro = 0, durationMs = 0, error = null,
   }) {
@@ -275,6 +310,7 @@ function createCharacterStore({
     getCard,
     listCards,
     saveGenerated,
+    saveRefinedImage,
     insertRun,
     assetsDir,
   };

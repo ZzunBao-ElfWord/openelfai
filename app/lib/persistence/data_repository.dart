@@ -238,6 +238,9 @@ class DataRepository {
         price: '💎 ${j['price'] ?? 0}',
         seats: (j['seats'] as num?)?.toInt() ?? 1,
         compute: (j['compute'] as num?)?.toInt() ?? 0,
+        dev: j['dev'] == true,
+        capabilityKind: j['capability_kind']?.toString() ?? 'skill',
+        developerName: j['developer_name']?.toString(),
       );
 
   Map<String, dynamic> _serializeElf(Elf e) => {

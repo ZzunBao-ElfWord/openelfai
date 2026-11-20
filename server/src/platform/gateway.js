@@ -30,7 +30,7 @@ function estimatePromptTokens(messages, tools) {
   return Math.max(1, Math.ceil(chars / 2.2));
 }
 
-function createGateway({ db, billing, upstream }) {
+function createGateway({ db, billing, upstream, imageService }) {
   async function resolveKey(authorization) {
     if (!authorization || !authorization.startsWith('Bearer ')) return null;
     const plain = authorization.slice(7).trim();
@@ -165,6 +165,39 @@ function createGateway({ db, billing, upstream }) {
     }
   }
 
+  async function imageGenerationsHandler(req, reply) {
+    const key = await resolveKey(req.headers.authorization);
+    if (!key) {
+      return reply.code(401).send({ error: { message: 'invalid api key', type: 'invalid_request_error', code: 'invalid_api_key' } });
+    }
+    if (!imageService) {
+      return reply.code(503).send({ error: { message: 'image service unavailable', type: 'api_error', code: 'service_unavailable' } });
+    }
+
+    try {
+      const result = await imageService.generate({
+        key,
+        body: req.body && typeof req.body === 'object' ? req.body : {},
+        source: 'external',
+      });
+      reply.header('x-request-id', result.requestId);
+      return result.payload;
+    } catch (error) {
+      const status = error.statusCode || 502;
+      if (status === 402) {
+        return reply.code(402).send({ error: { message: '余额不足，请充值', type: 'insufficient_quota', code: 'insufficient_balance' } });
+      }
+      const code = error.code || 'image_error';
+      return reply.code(status).send({
+        error: {
+          message: status >= 500 ? '图片生成服务暂不可用' : error.message,
+          type: status >= 500 ? 'api_error' : 'invalid_request_error',
+          code,
+        },
+      });
+    }
+  }
+
   async function internalChatHandler(req, reply) {
     const ts = req.headers['x-oe-timestamp'];
     const sig = req.headers['x-oe-signature'];
@@ -191,7 +224,7 @@ function createGateway({ db, billing, upstream }) {
     }
   }
 
-  return { chatCompletionsHandler, internalChatHandler, resolveKey };
+  return { chatCompletionsHandler, imageGenerationsHandler, internalChatHandler, resolveKey };
 }
 
 module.exports = { createGateway, estimatePromptTokens };

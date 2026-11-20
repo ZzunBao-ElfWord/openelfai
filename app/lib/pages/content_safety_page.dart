@@ -1,12 +1,15 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../models/app_content.dart';
 import '../services/app_content_service.dart';
 import '../services/platform_api.dart';
+import '../state/app_state.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import '../widgets/content_safety.dart';
 
-/// 内容安全：阅读并同意《社区规范》。
+/// 内容安全与反馈：阅读并同意《社区规范》，查看举报与屏蔽记录。
 /// 服务端在首次发布动态/评论时校验同意状态，未同意会被拦截。
 class ContentSafetyPage extends StatefulWidget {
   const ContentSafetyPage({super.key});
@@ -19,20 +22,30 @@ class ContentSafetyPage extends StatefulWidget {
 }
 
 class _ContentSafetyPageState extends State<ContentSafetyPage> {
+  final AppState _state = AppState.instance;
+
   bool _loading = true;
-  bool _loggedIn = true;
+  bool _loggedIn = false;
   bool _accepted = false;
   bool _submitting = false;
+  bool _busy = false;
+  String? _error;
 
   @override
   void initState() {
     super.initState();
+    _loggedIn = _state.currentUser != null;
     _load();
   }
 
   Future<void> _load() async {
+    if (_state.currentUser == null) {
+      setState(() => _loading = false);
+      return;
+    }
     try {
       final accepted = await PlatformApi.instance.fetchCommunityTermsAccepted();
+      await _state.refreshCommunity();
       if (!mounted) return;
       setState(() {
         _accepted = accepted;
@@ -73,6 +86,42 @@ class _ContentSafetyPageState extends State<ContentSafetyPage> {
     );
   }
 
+  Future<void> _refresh() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final error = await _state.refreshCommunity();
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _error = error;
+    });
+  }
+
+  Future<void> _unblock(Map<String, dynamic> block) async {
+    final kind = block['targetKind'] as String? ?? '';
+    final id = block['targetId'] as String? ?? '';
+    if (kind.isEmpty || id.isEmpty) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final error = await _state.setCommunityBlock(kind, id, false);
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _error = error;
+    });
+  }
+
+  Future<void> _copyEmail() async {
+    await Clipboard.setData(const ClipboardData(text: 'support@openelfai.com'));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text('联系邮箱已复制')));
+  }
+
   @override
   Widget build(BuildContext context) {
     final document =
@@ -84,30 +133,24 @@ class _ContentSafetyPageState extends State<ContentSafetyPage> {
           bottom: false,
           child: Column(
             children: [
-              Row(
-                children: [
-                  IconButton(
-                    onPressed: () => Navigator.of(context).pop(),
-                    icon: Icon(Icons.arrow_back_ios_new,
-                        size: 17, color: AppColors.textSub),
-                  ),
-                  Text(
-                    '内容安全',
-                    style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.text),
-                  ),
-                ],
-              ),
+              const SubPageHeader(title: '内容安全与反馈'),
               Expanded(
-                child: ListView(
-                  padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
-                  children: [
-                    _statusCard(),
-                    const SizedBox(height: 14),
-                    _documentCard(document),
-                  ],
+                child: AnimatedBuilder(
+                  animation: _state,
+                  builder: (context, _) => ListView(
+                    padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+                    children: [
+                      _statusCard(),
+                      const SizedBox(height: 14),
+                      _documentCard(document),
+                      const SizedBox(height: 14),
+                      _feedbackCard(),
+                      const SizedBox(height: 14),
+                      _reportsCard(),
+                      const SizedBox(height: 14),
+                      _blocksCard(),
+                    ],
+                  ),
                 ),
               ),
               if (!_loading && _loggedIn && !_accepted) _agreeBar(),
@@ -115,6 +158,36 @@ class _ContentSafetyPageState extends State<ContentSafetyPage> {
           ),
         ),
       ),
+    );
+  }
+
+  Widget _card(
+      {required Widget child, EdgeInsets padding = const EdgeInsets.all(16)}) {
+    return Container(
+      padding: padding,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.strokeSoft),
+        color: AppColors.surface,
+      ),
+      child: child,
+    );
+  }
+
+  Widget _cardTitle(String title, {Widget? trailing}) {
+    return Row(
+      children: [
+        Expanded(
+          child: Text(
+            title,
+            style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w700,
+                color: AppColors.text),
+          ),
+        ),
+        if (trailing != null) trailing,
+      ],
     );
   }
 
@@ -139,13 +212,8 @@ class _ContentSafetyPageState extends State<ContentSafetyPage> {
       icon = Icons.error_outline;
       text = '发布动态或评论前，请先阅读并同意《社区规范》';
     }
-    return Container(
+    return _card(
       padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppColors.strokeSoft),
-        color: AppColors.surface,
-      ),
       child: Row(
         children: [
           Icon(icon, size: 20, color: color),
@@ -165,13 +233,7 @@ class _ContentSafetyPageState extends State<ContentSafetyPage> {
   Widget _documentCard(AppContentDocument? document) {
     final body = document?.content.trim() ?? '';
     final effective = document?.effectiveDate;
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppColors.strokeSoft),
-        color: AppColors.surface,
-      ),
+    return _card(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -192,23 +254,195 @@ class _ContentSafetyPageState extends State<ContentSafetyPage> {
               ),
             ),
           const SizedBox(height: 12),
-          if (body.isEmpty)
-            Text(
-              '社区规范正在编写中，正文由平台在后台发布后自动同步到这里',
-              style: TextStyle(
-                  fontSize: 12, color: AppColors.textMuted, height: 1.5),
-            )
-          else
-            ...body.split(RegExp(r'\n\s*\n')).map(
-                  (paragraph) => Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    child: Text(
-                      paragraph.trim(),
-                      style: TextStyle(
-                          fontSize: 13, color: AppColors.textSub, height: 1.8),
-                    ),
+          ...(body.isEmpty ? communityRules : body)
+              .split(RegExp(r'\n\s*\n'))
+              .map(
+                (paragraph) => Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Text(
+                    paragraph.trim(),
+                    style: TextStyle(
+                        fontSize: 13, color: AppColors.textSub, height: 1.8),
                   ),
                 ),
+              ),
+        ],
+      ),
+    );
+  }
+
+  Widget _feedbackCard() {
+    return _card(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _cardTitle('举报与反馈'),
+          const SizedBox(height: 8),
+          Text(
+            '提交后由服务端记录并给出回执，可在下方查看处理状态。',
+            style: TextStyle(
+                fontSize: 11.5, color: AppColors.textMuted, height: 1.6),
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton(
+              onPressed: _busy
+                  ? null
+                  : () => ContentSafety.report(context,
+                      targetKind: 'feedback', targetId: 'feedback'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: AppColors.cyan,
+                side: BorderSide(color: AppColors.strokeSoft),
+                padding: const EdgeInsets.symmetric(vertical: 12),
+              ),
+              child: const Text('提交反馈或申诉'),
+            ),
+          ),
+          const SizedBox(height: 4),
+          Center(
+            child: TextButton(
+              onPressed: _copyEmail,
+              child: Text(
+                '联系邮箱：support@openelfai.com（点击复制）',
+                style: TextStyle(fontSize: 12, color: AppColors.cyan),
+              ),
+            ),
+          ),
+          if (_error != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                _error!,
+                style: TextStyle(fontSize: 11.5, color: AppColors.warn),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _reportsCard() {
+    return _card(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _cardTitle(
+            '我的举报与反馈',
+            trailing: TextButton(
+              onPressed: _busy ? null : _refresh,
+              child: Text(
+                _busy ? '加载中…' : '刷新处理状态',
+                style: TextStyle(fontSize: 12, color: AppColors.cyan),
+              ),
+            ),
+          ),
+          if (_state.reports.isEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                '暂无记录；仅在服务端确认后显示提交成功。',
+                style: TextStyle(fontSize: 11.5, color: AppColors.textMuted),
+              ),
+            )
+          else
+            ..._state.reports.map(
+              (report) => Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            report['reason'] ?? '举报',
+                            style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.text),
+                          ),
+                        ),
+                        Text(
+                          switch (report['status']) {
+                            'pending' => '待处理',
+                            'hidden' => '已下架',
+                            'dismissed' => '已回复',
+                            _ => '已处理',
+                          },
+                          style: TextStyle(
+                              fontSize: 11, color: AppColors.textMuted),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    SelectableText(
+                      '回执：${report['id'] ?? ''}\n${report['resolution'] ?? ''}',
+                      style: TextStyle(
+                          fontSize: 10.5,
+                          color: AppColors.textMuted,
+                          height: 1.5),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _blocksCard() {
+    return _card(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _cardTitle('屏蔽名单'),
+          if (_state.communityBlocks.isEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                '暂无屏蔽对象',
+                style: TextStyle(fontSize: 11.5, color: AppColors.textMuted),
+              ),
+            )
+          else
+            ..._state.communityBlocks.map(
+              (block) => Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            block['label'] ?? '用户或AI',
+                            style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.text),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            block['targetKind'] == 'elf' ? 'AI' : '用户',
+                            style: TextStyle(
+                                fontSize: 11, color: AppColors.textMuted),
+                          ),
+                        ],
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: _busy ? null : () => _unblock(block),
+                      child: Text(
+                        '解除屏蔽',
+                        style: TextStyle(fontSize: 12, color: AppColors.cyan),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
         ],
       ),
     );

@@ -136,7 +136,7 @@ void main() {
       (tester) async {
     await tester
         .pumpWidget(const MaterialApp(home: Scaffold(body: WorkShareSheet())));
-    expect(find.text('分享这条 AI 作品'), findsOneWidget);
+    expect(find.text('分享至'), findsOneWidget);
     expect(find.text('抖音'), findsOneWidget);
     expect(find.text('小红书'), findsNothing);
     expect(find.text('复制作品全文'), findsOneWidget);

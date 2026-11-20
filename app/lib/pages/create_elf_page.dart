@@ -1047,7 +1047,7 @@ class _CreateElfPageState extends State<CreateElfPage> {
             Text('风格',
                 style: TextStyle(fontSize: 12, color: AppColors.textSub)),
             const Spacer(),
-            Text('形象工坊 · 预览免费',
+            Text('形象工坊 · AI 出图',
                 style: TextStyle(fontSize: 10, color: AppColors.textMuted)),
           ],
         ),
@@ -1318,7 +1318,7 @@ class _CreateElfPageState extends State<CreateElfPage> {
         Text(
           generated
               ? '形象已生成并锁定组合。形象生成免费，下一步铸造才会扣除钻石。'
-              : '预览由站内形象工坊免费合成；挑一版最有感觉的，确认生成同样不收费。',
+              : '预览由 AI 出图，会消耗你的 API 额度；模型不可用时回退本地合成。挑一版最有感觉的，确认生成同样走 AI 精修。',
           style: TextStyle(
               fontSize: 10.5, height: 1.6, color: AppColors.textMuted),
         ),
@@ -1737,10 +1737,12 @@ class _CreateElfPageState extends State<CreateElfPage> {
     final bool enabled;
     final bool idCardUnverified =
         _source == 'idCard' && !state.isIdentityVerified;
+    // 未实名时正文里已有「去实名认证」卡片按钮，底部不再重复出现同一个按钮。
+    if (_step == 0 && idCardUnverified) return const SizedBox.shrink();
     switch (_step) {
       case 0:
-        label = idCardUnverified ? '去实名认证' : '下一步 · 形象预览';
-        enabled = idCardUnverified || _settingsReady;
+        label = '下一步 · 形象预览';
+        enabled = _settingsReady;
         break;
       case 1:
         final generated = _card?.generated ?? false;

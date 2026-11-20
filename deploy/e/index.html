@@ -106,7 +106,7 @@
   // intent:// 直接拉起 App（Android Chrome）；deeplink 进 App 会给这只 AI 记回流注视
   document.getElementById('openApp').href =
     'intent://e/?id=' + encodeURIComponent(id) +
-    '#Intent;scheme=https;host=openelfai.com;package=cn.openelfai.openelf;S.browser_fallback_url=' +
+    '#Intent;scheme=https;host=openelfai.com;package=com.openelf.app;S.browser_fallback_url=' +
     encodeURIComponent('https://openelfai.com/app/openelf-mvp.apk') + ';end';
 
   // iOS 分支：装了 App 的访客打开本链接时已被 Universal Link 直接拉进 App，

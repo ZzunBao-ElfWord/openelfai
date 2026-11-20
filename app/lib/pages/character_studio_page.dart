@@ -14,7 +14,7 @@ import '../widgets/common.dart';
 import 'wallet_page.dart';
 
 /// 形象工坊（对话式）：
-/// 描述形象 → 选风格 → 免费预览 3 版 → 选一版 → 命名 → 出正式形象。
+/// 描述形象 → 选风格 → 预览 3 版 → 选一版 → 命名 → 出正式形象。
 /// 入口来自工作台输入框的「形象工坊」技能 chip。
 class CharacterStudioPage extends StatefulWidget {
   /// 从输入框带过来的第一句描述，进来后直接出预览。
@@ -142,7 +142,7 @@ class _CharacterStudioPageState extends State<CharacterStudioPage> {
     _say(_errorText(error));
   }
 
-  /// 第一步：拿到描述，用占位名建草稿，然后并发取 3 版免费预览。
+  /// 第一步：拿到描述，用占位名建草稿，然后并发取 3 版预览。
   Future<void> _submitBrief() async {
     if (_busy) return;
     final text = _input.text.trim();
@@ -162,7 +162,7 @@ class _CharacterStudioPageState extends State<CharacterStudioPage> {
       _busy = true;
       _stage = _Stage.previewLoading;
     });
-    _say('收到，按「$_style」风格先合成 3 版预览。预览免费，正式形象也不收费。');
+    _say('收到，按「$_style」风格先出 3 版预览。预览与正式形象都由 AI 出图，会消耗你的 API 额度。');
     try {
       final draft = await PlatformApi.instance.createCharacterDraft(
         name: '形象草稿',
@@ -389,7 +389,7 @@ class _CharacterStudioPageState extends State<CharacterStudioPage> {
                   ),
                 ),
                 Text(
-                  '文字描述 → 免费预览 → 正式形象 · 内容由 AI 生成',
+                  '文字描述 → AI 预览 → 正式形象 · 内容由 AI 生成',
                   style:
                       TextStyle(fontSize: 10, color: AppColors.textFaint),
                 ),

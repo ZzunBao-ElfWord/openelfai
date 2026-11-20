@@ -2,11 +2,15 @@
 
 const { createHash, createHmac, randomUUID } = require('node:crypto');
 
-const MEMBER = 'https://member.bilibili.com/arcopen/fn/archive';
+const MEMBER_BASE = 'https://member.bilibili.com/arcopen/fn';
+// 视频投稿仍固定走 /archive，文章（专栏）走 /article，避免影响现有请求地址。
+const MEMBER = `${MEMBER_BASE}/archive`;
+const ARTICLE = `${MEMBER_BASE}/article`;
 const UPLOAD = 'https://openupos.bilivideo.com/video/v2';
 const TOKEN = 'https://api.bilibili.com/x/account-oauth2/v1/token';
 const SMALL_VIDEO_LIMIT = 100_000_000;
 const PART_SIZE = 8 * 1024 * 1024;
+const ARTICLE_IMAGE_LIMIT = 5_000_000;
 
 class BilibiliApiError extends Error {
   constructor(operation, { status, code } = {}) {
@@ -44,11 +48,13 @@ function createBilibiliClient({ clientId, appSecret, fetchImpl = fetch }) {
     return result.data;
   }
 
-  function signed(operation, path, accessToken, { json, form, query } = {}) {
-    const body = json === undefined ? form : JSON.stringify(json);
+  function signed(operation, path, accessToken, { json, form, raw, contentType, query, base = MEMBER } = {}) {
+    const body = raw === undefined ? (json === undefined ? form : JSON.stringify(json)) : raw;
+    // multipart 的 Content-MD5 必须覆盖完整 body 字节；JSON/form 维持原有计算方式。
+    const md5Source = raw === undefined ? (typeof body === 'string' ? body : '') : raw;
     const headers = {
       'x-bili-accesskeyid': clientId,
-      'x-bili-content-md5': createHash('md5').update(typeof body === 'string' ? body : '').digest('hex'),
+      'x-bili-content-md5': createHash('md5').update(md5Source).digest('hex'),
       'x-bili-signature-method': 'HMAC-SHA256',
       'x-bili-signature-nonce': randomUUID(),
       'x-bili-signature-version': '2.0',
@@ -58,10 +64,19 @@ function createBilibiliClient({ clientId, appSecret, fetchImpl = fetch }) {
     headers.Authorization = createHmac('sha256', appSecret).update(canonical).digest('hex');
     headers.Accept = 'application/json';
     headers['Access-Token'] = accessToken;
-    if (!form) headers['Content-Type'] = 'application/json';
-    const url = new URL(MEMBER + path);
+    if (raw !== undefined) headers['Content-Type'] = contentType;
+    else if (!form) headers['Content-Type'] = 'application/json';
+    const url = new URL(base + path);
     if (query) url.search = new URLSearchParams(query).toString();
     return request(operation, url, { method: body === undefined ? 'GET' : 'POST', headers, body });
+  }
+
+  /// 预先把 FormData 编码成完整字节，便于按 B 站要求计算 Content-MD5 并显式带 boundary。
+  async function encodeForm(form) {
+    const encoded = new Request('https://member.bilibili.com/', { method: 'POST', body: form });
+    const contentType = encoded.headers.get('content-type');
+    if (!contentType) throw new BilibiliApiError('encode_multipart');
+    return { body: Buffer.from(await encoded.arrayBuffer()), contentType };
   }
 
   async function exchangeCode(code) {
@@ -124,11 +139,69 @@ function createBilibiliClient({ clientId, appSecret, fetchImpl = fetch }) {
     return data.resource_id;
   }
 
+  /// 专栏分类：接口无 query/body，返回原始 data，由路由层做健壮解析。
+  function listArticleCategories(accessToken) {
+    return signed('list_article_categories', '/categories', accessToken, { base: ARTICLE });
+  }
+
+  async function uploadArticleImage(accessToken, image, mime) {
+    if (!Buffer.isBuffer(image) || !image.length || image.length > ARTICLE_IMAGE_LIMIT ||
+        !['image/png', 'image/jpeg'].includes(mime)) {
+      throw new TypeError('Bilibili article image requires a PNG or JPEG up to 5 MB');
+    }
+    const png = image.length >= 8 && image[0] === 137 &&
+      image.toString('ascii', 1, 4) === 'PNG';
+    const jpeg = image.length >= 3 && image[0] === 255 && image[1] === 216 && image[2] === 255;
+    if ((mime === 'image/png') !== png || (mime === 'image/jpeg') !== jpeg) {
+      throw new TypeError('Bilibili article image does not match its Content-Type');
+    }
+    const form = new FormData();
+    form.append('file', new Blob([image], { type: mime }), mime === 'image/png' ? 'article.png' : 'article.jpg');
+    const encoded = await encodeForm(form);
+    const data = await signed('upload_article_image', '/upload/image', accessToken, {
+      raw: encoded.body, contentType: encoded.contentType, base: ARTICLE,
+    });
+    if (typeof data?.url !== 'string' || !data.url) throw new BilibiliApiError('upload_article_image');
+    return data.url;
+  }
+
+  async function submitArticle(accessToken, { title, category, summary, content, tags, imageUrls }) {
+    const titleText = typeof title === 'string' ? title.trim() : '';
+    const summaryText = typeof summary === 'string' ? summary.trim() : '';
+    const contentText = typeof content === 'string' ? content.trim() : '';
+    if (!titleText || [...titleText].length > 40 ||
+        !Number.isSafeInteger(category) || category <= 0 ||
+        [...summaryText].length < 200 ||
+        [...contentText].length < 200 || [...contentText].length > 40_000) {
+      throw new TypeError('Bilibili article fields are invalid');
+    }
+    const form = new FormData();
+    form.append('title', titleText);
+    form.append('category', String(category));
+    // 5 = 无封面，由平台生成默认封面。
+    form.append('template_id', '5');
+    form.append('summary', summaryText);
+    form.append('content', contentText);
+    if (typeof tags === 'string' && tags.trim()) form.append('tags', tags.trim());
+    if (typeof imageUrls === 'string' && imageUrls.trim()) form.append('image_urls', imageUrls.trim());
+    const encoded = await encodeForm(form);
+    const data = await signed('submit_article', '/add', accessToken, {
+      raw: encoded.body, contentType: encoded.contentType, base: ARTICLE,
+    });
+    if ((typeof data?.id !== 'number' && typeof data?.id !== 'string') || !String(data.id).trim()) {
+      throw new BilibiliApiError('submit_article');
+    }
+    return String(data.id);
+  }
+
   return {
     exchangeCode,
     uploadVideo,
     uploadCover,
     submitVideo,
+    listArticleCategories,
+    uploadArticleImage,
+    submitArticle,
     viewSubmission: (accessToken, resourceId) => signed('view_submission', '/view', accessToken, {
       query: { resource_id: resourceId },
     }),

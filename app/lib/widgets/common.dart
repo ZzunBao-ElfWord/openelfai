@@ -30,6 +30,50 @@ class WideContent extends StatelessWidget {
   }
 }
 
+/// 二级页统一页头：iOS 风格返回箭头 + 左对齐标题。
+/// 返回按钮带本地化 tooltip，保留系统返回语义，便于测试与无障碍使用。
+class SubPageHeader extends StatelessWidget {
+  final String title;
+  final Widget? trailing;
+  final EdgeInsets padding;
+  const SubPageHeader({
+    super.key,
+    required this.title,
+    this.trailing,
+    this.padding = const EdgeInsets.fromLTRB(8, 4, 16, 4),
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: padding,
+      child: Row(
+        children: [
+          IconButton(
+            onPressed: () => Navigator.of(context).maybePop(),
+            tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+            visualDensity: VisualDensity.compact,
+            icon: Icon(Icons.arrow_back_ios_new,
+                size: 17, color: AppColors.textSub),
+          ),
+          Expanded(
+            child: Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.text),
+            ),
+          ),
+          if (trailing != null) trailing!,
+        ],
+      ),
+    );
+  }
+}
+
 /// 全屏底色：深海军蓝 + 左上紫光、右下青光，与品牌图标同一个方向。
 class AppBackground extends StatelessWidget {
   final Widget child;
@@ -119,7 +163,9 @@ class GradientBorderBox extends StatelessWidget {
       child: Container(
         decoration: BoxDecoration(
           color: fill ?? AppColors.surface,
-          borderRadius: BorderRadius.circular(radius - padding.horizontal > 0 ? radius - padding.horizontal * 2 : 0),
+          borderRadius: BorderRadius.circular(radius - padding.horizontal > 0
+              ? radius - padding.horizontal * 2
+              : 0),
         ),
         child: child,
       ),
@@ -333,7 +379,8 @@ class StatusChip extends StatelessWidget {
       ),
       child: Text(
         label,
-        style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w600, color: color),
+        style:
+            TextStyle(fontSize: 9.5, fontWeight: FontWeight.w600, color: color),
       ),
     );
   }
@@ -344,7 +391,8 @@ class SectionHeader extends StatelessWidget {
   final String? trailing;
   final VoidCallback? onTrailingTap;
 
-  const SectionHeader(this.title, {super.key, this.trailing, this.onTrailingTap});
+  const SectionHeader(this.title,
+      {super.key, this.trailing, this.onTrailingTap});
 
   @override
   Widget build(BuildContext context) {
@@ -354,7 +402,11 @@ class SectionHeader extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.baseline,
         textBaseline: TextBaseline.alphabetic,
         children: [
-          Text(title, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.text)),
+          Text(title,
+              style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.text)),
           const Spacer(),
           if (trailing != null)
             GestureDetector(
@@ -426,8 +478,7 @@ class ElfWalletCard extends StatelessWidget {
           Row(
             children: [
               Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(4),
                   gradient: LinearGradient(

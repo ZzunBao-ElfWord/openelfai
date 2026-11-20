@@ -152,11 +152,15 @@ function makeDb() {
 }
 
 // 假商务服务：扣费、建 AI、退款都记录在内存，行为对齐真实 commerce 的幂等语义。
-function makeCommerce({ diamonds = 1000, failElf = false, humanAddress = HUMAN_ADDRESS } = {}) {
-  const state = { diamonds, elves: [], refunds: 0, elfFailures: failElf, humanAddress };
+function makeCommerce({ diamonds = 1000, failElf = false, humanAddress = HUMAN_ADDRESS,
+  identityVerified = true } = {}) {
+  const state = { diamonds, elves: [], refunds: 0, elfFailures: failElf, humanAddress, identityVerified };
 
   return {
     state,
+    async identityVerified() {
+      return state.identityVerified;
+    },
     async characterAddress() {
       return state.humanAddress;
     },
@@ -275,6 +279,24 @@ test('链未配置 → 503 CHAIN_DISABLED 且钻石余额不变', async () => {
   );
   assert.equal(commerce.state.diamonds, 1000);
   assert.equal(db.inspect().mints.length, 0);
+});
+
+test('未实名 → 403 IDENTITY_REQUIRED 且不占 tokenId、不扣费、不上链', async () => {
+  const { db, card, assetsDir } = seed();
+  const commerce = makeCommerce({ identityVerified: false });
+  const client = makeClient();
+  await assert.rejects(
+    () => runMint({ commerce, client, cardId: card.id, assetsDir }),
+    (error) => {
+      assert.equal(error.statusCode, 403);
+      assert.equal(error.code, 'IDENTITY_REQUIRED');
+      assert.equal(error.message, '请先完成实名认证后再铸造');
+      return true;
+    },
+  );
+  assert.equal(commerce.state.diamonds, 1000);
+  assert.equal(db.inspect().mints.length, 0);
+  assert.equal(client.state.registerCalls, 0);
 });
 
 test('铸造成功 → 授权登记 + B2B 上链、钻石 -200、elf 含 imageUrl/tokenId、重复调用不重复扣费', async () => {

@@ -706,10 +706,12 @@ export interface PlatformModel {
   region: string;
   capabilities: string;
   context_tokens: number;
+  kind: string;
   status: string;
   external_only: boolean;
   input_micro_per_1m: number;
   output_micro_per_1m: number;
+  image_micro_per_call: number;
   markup_bp: number;
   effective_from: number | string;
 }
@@ -721,9 +723,11 @@ export interface PlatformModelUpdate {
   region: string;
   capabilities: string;
   context_tokens: number;
+  kind: string;
   status: string;
   input_micro_per_1m: number;
   output_micro_per_1m: number;
+  image_micro_per_call: number;
   markup_bp: number;
 }
 
@@ -820,6 +824,7 @@ export interface PlatformRequestRow {
   resolved_model: string;
   prompt_tokens: number;
   completion_tokens: number;
+  image_count?: number;
   cost_micro: number;
   price_micro: number;
   latency_ms: number;

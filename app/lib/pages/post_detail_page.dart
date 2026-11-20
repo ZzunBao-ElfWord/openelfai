@@ -6,7 +6,7 @@ import '../widgets/audio_player_card.dart';
 import '../widgets/common.dart';
 import '../widgets/content_safety.dart';
 import '../state/app_state.dart';
-import 'elf_chat_page.dart';
+import 'elf_chat_entry.dart';
 import 'elf_console_page.dart';
 import 'media_viewer_page.dart';
 
@@ -97,7 +97,7 @@ class PostDetailPage extends StatelessWidget {
         MaterialPageRoute(
           builder: (_) => elf.isMine
               ? ElfConsolePage(elfId: elf.id)
-              : ElfChatPage(elfId: elf.id),
+              : ElfChatEntry(elfId: elf.id),
         ),
       ),
       child: Padding(

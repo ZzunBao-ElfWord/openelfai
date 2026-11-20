@@ -32,7 +32,9 @@ import java.util.UUID;
 
 public final class OpenElfDouyinSharePlugin implements FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandler {
     public static final String CLIENT_KEY = "awf8w18qtnqq1kum";
-    private static final String[] PACKAGES = {"com.ss.android.ugc.aweme", "com.ss.android.ugc.aweme.lite", "com.ss.android.ugc.live"};
+    private static final String[] PACKAGES = {"com.ss.android.ugc.aweme", "com.ss.android.ugc.aweme.lite", "com.ss.android.ugc.live", "com.ss.android.ugc.aweme.mobile"};
+    /// 官方应用商店下发的抖音主版自 2025 年起改用 .mobile 包名，两个都要认。
+    private static final String[] MAIN_PACKAGES = {"com.ss.android.ugc.aweme", "com.ss.android.ugc.aweme.mobile"};
     static OpenElfDouyinSharePlugin instance;
     private Context context;
     private Activity activity;
@@ -65,6 +67,42 @@ public final class OpenElfDouyinSharePlugin implements FlutterPlugin, ActivityAw
     private boolean anyInstalled() {
         for (String pkg : PACKAGES) if (installed(pkg)) return true;
         return false;
+    }
+    private boolean mainInstalled() {
+        for (String pkg : MAIN_PACKAGES) if (installed(pkg)) return true;
+        return false;
+    }
+    /// 只装了 .mobile 版：开放平台 SDK 不可用，改走系统分享入口交接素材。
+    private boolean mobileOnly() {
+        return !installed("com.ss.android.ugc.aweme") && installed("com.ss.android.ugc.aweme.mobile");
+    }
+    private void handOffToMobilePublisher(byte[] bytes, boolean video, MethodChannel.Result result) {
+        if (activity == null) { result.error("DOUYIN_UNAVAILABLE", "抖音分享暂不可用", null); return; }
+        try {
+            File dir = new File(context.getCacheDir(), "stage_share");
+            if (!dir.exists() && !dir.mkdirs()) throw new IllegalStateException("cache dir");
+            File file = new File(dir, "openelf_" + UUID.randomUUID() + (video ? ".mp4" : ".png"));
+            try (FileOutputStream out = new FileOutputStream(file)) { out.write(bytes); }
+            Uri uri = FileProvider.getUriForFile(context, context.getPackageName() + ".openelf.fileprovider", file);
+            Intent intent = new Intent(Intent.ACTION_SEND);
+            intent.setType(video ? "video/mp4" : "image/png");
+            intent.setPackage("com.ss.android.ugc.aweme.mobile");
+            intent.putExtra(Intent.EXTRA_STREAM, uri);
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            // 该包注册了「分享给朋友」和「发布」两个入口，固定到发布入口，
+            // 避免系统弹出英文的 Share / Just once 选择框。
+            intent.setClassName("com.ss.android.ugc.aweme.mobile", "com.ss.android.ugc.aweme.share.OpenPlatformShareRealActivity");
+            try {
+                activity.startActivity(intent);
+            } catch (android.content.ActivityNotFoundException missingEntry) {
+                // 版本差异可能导致入口类名变化，退回包级定向分享，保证还能跳转抖音。
+                intent.setClassName("com.ss.android.ugc.aweme.mobile", "");
+                activity.startActivity(intent);
+            }
+            result.success("handedOff");
+        } catch (Exception error) {
+            result.error("DOUYIN_UNAVAILABLE", "无法打开抖音分享", null);
+        }
     }
     private void initializeAfterConsent() {
         if (initialized) return;
@@ -102,7 +140,13 @@ public final class OpenElfDouyinSharePlugin implements FlutterPlugin, ActivityAw
             result.error("INVALID_SHARE", "分享素材或授权无效", null); return;
         }
         if (pending != null) { result.error("SHARE_BUSY", "分享正在进行", null); return; }
-        if (activity == null || !(work ? installed(PACKAGES[0]) : anyInstalled())) { result.error("DOUYIN_UNAVAILABLE", "请先安装或更新抖音主版", null); return; }
+        // 官方商店版抖音改用 .mobile 包名，尚未接入开放平台 SDK，
+        // 图片与视频都直接走它自带的 ACTION_SEND 分享入口（OpenPlatformShareRealActivity）。
+        if (mobileOnly()) {
+            handOffToMobilePublisher(png, video, result);
+            return;
+        }
+        if (activity == null || !(work ? mainInstalled() : anyInstalled())) { result.error("DOUYIN_UNAVAILABLE", "请先安装或更新抖音主版", null); return; }
         pending = result; scene = requestedScene; state = UUID.randomUUID().toString();
         final String requestState = state;
         // Editing a video may take longer than the callback window. Do not

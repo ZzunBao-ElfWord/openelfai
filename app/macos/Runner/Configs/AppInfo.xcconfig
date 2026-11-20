@@ -8,7 +8,7 @@
 PRODUCT_NAME = OpenElf
 
 // The application's bundle identifier
-PRODUCT_BUNDLE_IDENTIFIER = com.openelf.openelf
+PRODUCT_BUNDLE_IDENTIFIER = com.ai.openelf
 
 // The copyright displayed in application information
 PRODUCT_COPYRIGHT = Copyright © 2026 com.openelf. All rights reserved.

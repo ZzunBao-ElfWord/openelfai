@@ -448,6 +448,15 @@ class AbilityModule {
   /// 接真实大模型后，每项代表一个模型的 input/output token 预估与折合成本。
   final List<ModelPrice> modelPrices;
 
+  /// 是否由开发者上架；官方技能书为 false。
+  final bool dev;
+
+  /// 开发者能力类型：skill / expert / connector；官方技能为 skill。
+  final String capabilityKind;
+
+  /// 开发者名称，官方技能为 null。
+  final String? developerName;
+
   const AbilityModule({
     required this.id,
     required this.name,
@@ -460,7 +469,13 @@ class AbilityModule {
     this.seats = 1,
     this.compute = 0,
     this.modelPrices = const [],
+    this.dev = false,
+    this.capabilityKind = 'skill',
+    this.developerName,
   });
+
+  /// 只有开发者上架的代码技能才支持运行时沙箱执行。
+  bool get executable => dev && capabilityKind == 'skill';
 }
 
 /// 能力模块在某个模型上的成本标签。

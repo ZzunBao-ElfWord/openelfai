@@ -227,6 +227,76 @@ async function copyText(text) {
   area.remove();
 }
 
+/* ── 阿里云网页图形验证（PNVS） ───────────────────────────
+ * 与 App 共用服务端 /api/v1/auth/captcha/* 接口；浏览器只拿公开 appId，
+ * appKey 等密钥始终留在服务端。脚本按需加载，未启用的环境不会引入。
+ */
+
+function loadCaptchaScript(name, ready) {
+  if (ready()) return Promise.resolve();
+  const selector = `script[data-openelf-captcha="${name}"]`;
+  const existing = document.querySelector(selector);
+  if (existing) {
+    return new Promise((resolve, reject) => {
+      existing.addEventListener(
+        'load',
+        () => (ready() ? resolve() : reject(new Error('图形验证资源初始化失败'))),
+        { once: true }
+      );
+      existing.addEventListener(
+        'error',
+        () => reject(new Error('图形验证资源加载失败，请重试')),
+        { once: true }
+      );
+    });
+  }
+  return new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    const timer = setTimeout(() => {
+      script.remove();
+      reject(new Error('图形验证资源加载超时，请重试'));
+    }, 15000);
+    script.src = `/auth-assets/${name}`;
+    script.dataset.openelfCaptcha = name;
+    script.onload = () => {
+      clearTimeout(timer);
+      if (ready()) resolve();
+      else reject(new Error('图形验证资源初始化失败'));
+    };
+    script.onerror = () => {
+      clearTimeout(timer);
+      script.remove();
+      reject(new Error('图形验证资源加载失败，请重试'));
+    };
+    document.head.appendChild(script);
+  });
+}
+
+async function requestWebCaptchaProof(appId) {
+  await Promise.all([
+    loadCaptchaScript('ct4.js', () => typeof window.initAlicom4 === 'function'),
+    loadCaptchaScript('web-captcha.js', () => Boolean(window.OpenElfWebCaptcha))
+  ]);
+  return window.OpenElfWebCaptcha.requestProof(appId);
+}
+
+async function fetchCaptchaConfig() {
+  try {
+    const res = await fetch(`${API_BASE}/api/v1/auth/captcha/config`, {
+      cache: 'no-store',
+      credentials: 'omit'
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (!data?.enabled || data.platform !== 'web' || !/^[a-f0-9]{32}$/i.test(data.appId || '')) {
+      return null;
+    }
+    return data;
+  } catch (_e) {
+    return null;
+  }
+}
+
 /* ── 登录视图 ───────────────────────────────────────────── */
 
 function LoginView({ notice, onNoticeClear, onLoggedIn }) {
@@ -238,6 +308,17 @@ function LoginView({ notice, onNoticeClear, onLoggedIn }) {
   const [error, setError] = useState('');
   const [hint, setHint] = useState('');
   const [debugCode, setDebugCode] = useState('');
+  const [captchaConfig, setCaptchaConfig] = useState(null);
+
+  useEffect(() => {
+    let alive = true;
+    fetchCaptchaConfig().then((config) => {
+      if (alive) setCaptchaConfig(config);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (countdown <= 0) return undefined;
@@ -258,10 +339,23 @@ function LoginView({ notice, onNoticeClear, onLoggedIn }) {
     setHint('');
     setDebugCode('');
     try {
+      // 先取配置：浏览器只拿公开 appId，完成阿里云 H5 验证后再发短信。
+      const config = captchaConfig || (await fetchCaptchaConfig());
+      let captcha = null;
+      if (config) {
+        try {
+          captcha = await requestWebCaptchaProof(config.appId);
+        } catch (err) {
+          if (err?.message === '已取消图形验证') {
+            setHint('已取消图形验证');
+            return;
+          }
+          throw err;
+        }
+      }
       const data = await apiRequest('/api/v1/auth/send-code', {
         method: 'POST',
-        // 网页端不带阿里云 H5 图形验证凭证，靠 platform 让服务端走浏览器渠道的频控分支。
-        body: { phone: value, platform: 'web' }
+        body: { phone: value, platform: 'web', ...(captcha || {}) }
       });
       const wait = Number(data?.resendAfter);
       setCountdown(Number.isFinite(wait) && wait > 0 ? Math.ceil(wait) : 60);
@@ -957,12 +1051,14 @@ const SUBJECT_LABELS = {
 
 const AGREEMENT_VERSION = '2026-10-30';
 
-const SKILL_SAMPLE_SOURCE = `// event.input 是调用方传入的 JSON；ctx.llm.chat 调用平台大模型（计入单次调用上限）
+const SKILL_SAMPLE_SOURCE = `// event.input 由 App 传入：{ topic, elf: { name, persona, fear, habit } }；返回 { text } 即作品正文
 exports.handler = async function (event, ctx) {
-  const text = String((event.input && event.input.text) || '');
+  const input = event.input || {};
+  const topic = String(input.topic || '今天');
+  const elf = input.elf || {};
   const reply = await ctx.llm.chat([
-    { role: 'system', content: '你是一个简洁的写作助手。' },
-    { role: 'user', content: text }
+    { role: 'system', content: '你是「' + (elf.name || '精灵') + '」，人设：' + (elf.persona || '安静、克制') },
+    { role: 'user', content: topic }
   ], { max_tokens: 400 });
   return { text: reply.content };
 };`;
@@ -1014,6 +1110,14 @@ function DeveloperPanel({
   editorError,
   saving,
   onOpenEditor,
+  importOpen,
+  importForm,
+  importError,
+  importing,
+  onOpenImport,
+  onCloseImport,
+  onImportChange,
+  onImportGithub,
   onEditCapability,
   onCloseEditor,
   onEditorChange,
@@ -1625,6 +1729,13 @@ function DeveloperPanel({
           <div className="console-panel-actions">
             <button
               type="button"
+              className="console-btn console-btn--ghost"
+              onClick={onOpenImport}
+            >
+              从 GitHub 导入
+            </button>
+            <button
+              type="button"
               className="console-btn console-btn--primary"
               onClick={() => onOpenEditor(kindTab)}
             >
@@ -1649,6 +1760,70 @@ function DeveloperPanel({
             </button>
           ))}
         </div>
+
+        {importOpen ? (
+          <div className="dev-editor">
+            <header className="dev-editor-head">
+              <div>
+                <strong>从 GitHub 导入技能</strong>
+                <p className="console-hint">读取仓库中的 SKILL.md，自动生成草稿技能；导入后仍需提交审核。</p>
+              </div>
+            </header>
+            <div className="dev-editor-grid">
+              <label className="console-field">
+                <span>仓库地址</span>
+                <input
+                  type="text"
+                  value={importForm.repoUrl}
+                  placeholder="https://github.com/owner/repo 或 owner/repo"
+                  onChange={(event) => onImportChange('repoUrl', event.target.value)}
+                />
+              </label>
+              <label className="console-field">
+                <span>目录路径（可选）</span>
+                <input
+                  type="text"
+                  value={importForm.path}
+                  maxLength={120}
+                  placeholder="例如 packs/weather"
+                  onChange={(event) => onImportChange('path', event.target.value)}
+                />
+              </label>
+              <label className="console-field">
+                <span>赛道</span>
+                <select
+                  value={importForm.track}
+                  onChange={(event) => onImportChange('track', event.target.value)}
+                >
+                  {tracks.map((track) => (
+                    <option value={track} key={track}>
+                      {TRACK_LABELS[track] || track}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="console-field">
+                <span>定价（钻石）</span>
+                <input
+                  type="number"
+                  min={18}
+                  max={999}
+                  value={importForm.priceDiamonds}
+                  onChange={(event) => onImportChange('priceDiamonds', event.target.value)}
+                />
+              </label>
+            </div>
+            {importError ? <div className="console-alert">{importError}</div> : null}
+            <div className="dev-editor-actions">
+              <button type="button" className="console-btn console-btn--ghost" onClick={onCloseImport} disabled={importing}>
+                取消
+              </button>
+              <button type="button" className="console-btn console-btn--primary" onClick={onImportGithub} disabled={importing}>
+                {importing ? '导入中…' : '导入并创建草稿'}
+              </button>
+            </div>
+          </div>
+        ) : null}
 
         {editorOpen ? (
           <div className="dev-editor">
@@ -2045,6 +2220,10 @@ export default function ConsolePage() {
   const [devTestError, setDevTestError] = useState('');
   const [devSubmittingId, setDevSubmittingId] = useState('');
   const [devOfflineId, setDevOfflineId] = useState('');
+  const [devImportOpen, setDevImportOpen] = useState(false);
+  const [devImportForm, setDevImportForm] = useState({ repoUrl: '', path: '', track: 'writing', priceDiamonds: 18 });
+  const [devImportError, setDevImportError] = useState('');
+  const [devImporting, setDevImporting] = useState(false);
 
   /* 启动时读取本地登录态 */
   useEffect(() => {
@@ -2507,14 +2686,52 @@ export default function ConsolePage() {
   };
 
   const handleOpenEditor = (kind = devKindTab) => {
+    setDevImportOpen(false);
     setDevEditorId('');
     setDevEditor(newEditor(kind));
     setDevEditorError('');
     setDevEditorOpen(true);
   };
 
+  const handleOpenImport = () => {
+    setDevEditorOpen(false);
+    setDevImportError('');
+    setDevImportOpen(true);
+  };
+
+  const handleImportGithub = async () => {
+    if (devImporting) return;
+    setDevImportError('');
+    const repoUrl = devImportForm.repoUrl.trim();
+    const priceDiamonds = Number(devImportForm.priceDiamonds);
+    if (!repoUrl) {
+      setDevImportError('请填写 GitHub 仓库地址');
+      return;
+    }
+    if (!Number.isInteger(priceDiamonds) || priceDiamonds < 18 || priceDiamonds > 999) {
+      setDevImportError('定价需为 18-999 的整数钻石');
+      return;
+    }
+    const body = { repoUrl, track: devImportForm.track, priceDiamonds };
+    if (devImportForm.path.trim()) body.path = devImportForm.path.trim();
+
+    setDevImporting(true);
+    try {
+      await fetchAuthed('/api/v1/developer/capabilities/import/github', { method: 'POST', body });
+      setDevImportOpen(false);
+      setDevImportForm({ repoUrl: '', path: '', track: 'writing', priceDiamonds: 18 });
+      setDevKindTab('skill');
+      await loadDevCapabilities('skill');
+    } catch (err) {
+      setDevImportError(err.message);
+    } finally {
+      setDevImporting(false);
+    }
+  };
+
   const handleEditCapability = (cap) => {
     const definition = cap.definition || {};
+    setDevImportOpen(false);
     setDevEditorId(cap.id);
     setDevEditorError('');
     setDevEditor({
@@ -3004,6 +3221,17 @@ export default function ConsolePage() {
                 editorError={devEditorError}
                 saving={devSaving}
                 onOpenEditor={handleOpenEditor}
+                importOpen={devImportOpen}
+                importForm={devImportForm}
+                importError={devImportError}
+                importing={devImporting}
+                onOpenImport={handleOpenImport}
+                onCloseImport={() => {
+                  setDevImportOpen(false);
+                  setDevImportError('');
+                }}
+                onImportChange={(key, value) => setDevImportForm((prev) => ({ ...prev, [key]: value }))}
+                onImportGithub={handleImportGithub}
                 onEditCapability={handleEditCapability}
                 onCloseEditor={handleCloseEditor}
                 onEditorChange={handleEditorChange}

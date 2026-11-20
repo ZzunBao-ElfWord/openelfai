@@ -1,0 +1,79 @@
+name: Build OpenElf Windows
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '版本号（与 pubspec 保持一致，例如 1.0.6）'
+        required: true
+        default: '1.0.6'
+      build_number:
+        description: '构建号（必须单调递增，例如 1）'
+        required: true
+        default: '1'
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: app
+    env:
+      BUILD_NAME: ${{ inputs.version }}
+      BUILD_NUMBER: ${{ inputs.build_number }}
+
+    steps:
+      - name: Check out latest integrated source
+        uses: actions/checkout@v4
+
+      - name: Install Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.47.6
+          channel: stable
+          cache: true
+
+      - name: Show toolchain
+        run: |
+          flutter --version
+          flutter config --enable-windows-desktop
+
+      - name: Resolve current Flutter dependencies
+        run: flutter pub get
+
+      - name: Build Windows release
+        run: flutter build windows --release --build-name="$env:BUILD_NAME" --build-number="$env:BUILD_NUMBER"
+
+      - name: Verify bundle metadata
+        run: |
+          $release = "build\windows\x64\runner\Release"
+          $exe = Join-Path $release "openelf.exe"
+          if (-not (Test-Path $exe)) { throw "缺少主程序：$exe" }
+          $info = (Get-Item $exe).VersionInfo
+          Write-Host "ProductVersion=$($info.ProductVersion) FileVersion=$($info.FileVersion)"
+          if ($info.ProductVersion -and -not $info.ProductVersion.StartsWith($env:BUILD_NAME)) {
+            throw "版本号不一致：期望 $env:BUILD_NAME，实际 $($info.ProductVersion)"
+          }
+          $dll = Join-Path $release "flutter_windows.dll"
+          if (-not (Test-Path $dll)) { throw "缺少 Flutter 运行时：$dll" }
+          if (-not (Test-Path (Join-Path $release "data\app.so"))) { throw "缺少 data\app.so" }
+
+      - name: Package portable zip
+        run: |
+          $release = "build\windows\x64\runner\Release"
+          $zip = "OpenElf_Windows_$env:BUILD_NAME.zip"
+          if (Test-Path $zip) { Remove-Item $zip }
+          Compress-Archive -Path (Join-Path $release "*") -DestinationPath $zip -CompressionLevel Optimal
+          Get-Item $zip | ForEach-Object { Write-Host "$($_.Name) $([math]::Round($_.Length / 1MB, 1)) MB" }
+
+      - name: Upload Windows bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: OpenElf_Windows_${{ inputs.version }}
+          path: app/OpenElf_Windows_${{ inputs.version }}.zip
+          if-no-files-found: error
+          retention-days: 7

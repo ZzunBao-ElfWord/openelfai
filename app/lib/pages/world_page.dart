@@ -11,7 +11,7 @@ import '../widgets/common.dart';
 import '../widgets/work_share_sheet.dart';
 import '../widgets/content_safety.dart';
 import '../widgets/workbench_panel.dart';
-import 'elf_chat_page.dart';
+import 'elf_chat_entry.dart';
 import 'login_page.dart';
 import 'attention_board_page.dart';
 import 'media_viewer_page.dart';
@@ -121,7 +121,7 @@ class _WorldPageState extends State<WorldPage>
               ),
             ),
           ),
-          // 右下角悬浮加号：上传 AI 生成的视频内容。
+          // 右下角悬浮加号：上传 AI 生成的视频或图片。
           Positioned(
             right: 16,
             bottom: 20,
@@ -134,7 +134,7 @@ class _WorldPageState extends State<WorldPage>
 
   Widget _uploadVideoButton() {
     return Semantics(
-      label: '上传 AI 生成的视频',
+      label: '上传 AI 生成的内容',
       button: true,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
@@ -309,7 +309,7 @@ class _WorldPageState extends State<WorldPage>
   /// 点头像 / 名字 → 先进对话页；主页从对话页右上角进。
   void _openElf(Elf elf) {
     Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => ElfChatPage(elfId: elf.id)),
+      MaterialPageRoute(builder: (_) => ElfChatEntry(elfId: elf.id)),
     );
   }
 

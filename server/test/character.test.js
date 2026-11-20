@@ -162,24 +162,99 @@ test('组合唯一性冲突时自动换 seed 重试', async () => {
   assert.notEqual(detail.traits, null);
 });
 
-test('refine 未配置时返回 skipped 且不抛错', async () => {
-  const previousUrl = process.env.CHARACTER_REFINE_URL;
-  const previousModel = process.env.CHARACTER_REFINE_MODEL;
-  delete process.env.CHARACTER_REFINE_URL;
-  delete process.env.CHARACTER_REFINE_MODEL;
-  try {
-    const result = await refineCharacter({
-      db: { execute: () => { throw new Error('不应访问数据库'); } },
-      userId: 'u1',
-      png: Buffer.from([1, 2, 3]),
-      prompt: '精修提示词',
-    });
-    assert.equal(result.skipped, true);
-    assert.equal(result.reason, 'not_configured');
-  } finally {
-    if (previousUrl !== undefined) process.env.CHARACTER_REFINE_URL = previousUrl;
-    if (previousModel !== undefined) process.env.CHARACTER_REFINE_MODEL = previousModel;
-  }
+test('refine 未注入图片服务时返回 skipped 且不抛错', async () => {
+  const result = await refineCharacter({
+    userId: 'u1',
+    png: Buffer.from([1, 2, 3]),
+    prompt: '精修提示词',
+  });
+  assert.equal(result.skipped, true);
+  assert.equal(result.reason, 'not_configured');
+});
+
+test('refine 走平台图片服务：b64 解析与成本透传', async () => {
+  const calls = [];
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xdb, 0x00, 0x01]);
+  const imageService = {
+    resolveRefineModel: async () => 'volcengine/doubao-seedream-4-0-250828',
+    generateForUser: async ({ userId, body, source }) => {
+      calls.push({ userId, body, source });
+      return {
+        payload: {
+          model: 'doubao-seedream-4-0-250828',
+          data: [{ b64_json: jpeg.toString('base64') }],
+        },
+        requestId: 'req-1',
+        imageCount: 1,
+        costMicro: 200000,
+        priceMicro: 230000,
+      };
+    },
+  };
+  const result = await refineCharacter({
+    imageService,
+    userId: 'u1',
+    png: Buffer.from([1, 2, 3]),
+    prompt: '精修提示词',
+    env: { CHARACTER_REFINE_SIZE: '1024x1536' },
+  });
+
+  assert.equal(result.skipped, false);
+  assert.equal(result.contentType, 'image/jpeg');
+  assert.equal(result.model, 'doubao-seedream-4-0-250828');
+  assert.equal(result.costMicro, 200000);
+  assert.equal(result.priceMicro, 230000);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].userId, 'u1');
+  assert.equal(calls[0].source, 'internal');
+  assert.equal(calls[0].body.model, 'volcengine/doubao-seedream-4-0-250828');
+  assert.match(calls[0].body.image, /^data:image\/png;base64,/);
+  assert.equal(calls[0].body.response_format, 'b64_json');
+  assert.equal(calls[0].body.size, '1024x1536');
+});
+
+test('refine 余额不足时跳过，保留本地合成图', async () => {
+  const imageService = {
+    resolveRefineModel: async () => 'volcengine/doubao-seedream-4-0-250828',
+    generateForUser: async () => {
+      const error = new Error('insufficient_balance');
+      error.statusCode = 402;
+      throw error;
+    },
+  };
+  const result = await refineCharacter({
+    imageService,
+    userId: 'u1',
+    png: Buffer.from([1, 2, 3]),
+    prompt: '精修提示词',
+  });
+  assert.equal(result.skipped, true);
+  assert.equal(result.reason, 'insufficient_balance');
+});
+
+test('精修图落盘后替换角色卡主图与缩略图', async () => {
+  const db = makeDb();
+  const assetsDir = tempAssetsDir();
+  const store = createCharacterStore({
+    db,
+    assetsDir,
+    renderOptions: { width: 256, height: 384, scale: 1, thumbWidth: 64, thumbHeight: 96 },
+  });
+  const card = await store.createCard('u1', { name: '精修测试', style: 'general', source: 'text' });
+  const seed = 4242;
+  const traits = parts.pickTraits(seed, 'general');
+  await store.saveGenerated('u1', card.id, { traits, seed });
+
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xdb, 0x00, 0x01]);
+  const saved = await store.saveRefinedImage('u1', card.id, {
+    buffer: jpeg,
+    contentType: 'image/jpeg',
+  });
+
+  assert.match(saved.imageKey, /^char_[a-f0-9]{64}\.jpg$/);
+  assert.equal(saved.card.image_key, saved.imageKey);
+  assert.equal(saved.card.thumb_key, saved.imageKey);
+  assert.ok(fs.existsSync(path.join(assetsDir, saved.imageKey)));
 });
 
 test('生成的 PNG 有正确签名且宽高符合预期', () => {

@@ -45,6 +45,7 @@ const DEV_TABLES = [
     skill_id     VARCHAR(40) NOT NULL,
     version_id   CHAR(36) NOT NULL,
     developer_id VARCHAR(40) NOT NULL,
+    runner_id    VARCHAR(40) NULL,
     mode         VARCHAR(16) NOT NULL,
     status       VARCHAR(16) NOT NULL,
     input_json   LONGTEXT NULL,
@@ -54,6 +55,7 @@ const DEV_TABLES = [
     duration_ms  INT NOT NULL DEFAULT 0,
     created_at   BIGINT NOT NULL,
     INDEX idx_dev_run_dev_time (developer_id, created_at),
+    INDEX idx_dev_run_runner_time (runner_id, created_at),
     INDEX idx_dev_run_skill (skill_id, created_at)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 
@@ -85,6 +87,9 @@ const DEV_COLUMN_MIGRATIONS = {
     ['sales_count', 'ALTER TABLE dev_skill_defs ADD COLUMN sales_count INT NOT NULL DEFAULT 0'],
     ['call_count', 'ALTER TABLE dev_skill_defs ADD COLUMN call_count INT NOT NULL DEFAULT 0'],
     ['earnings_cents', 'ALTER TABLE dev_skill_defs ADD COLUMN earnings_cents BIGINT NOT NULL DEFAULT 0'],
+  ],
+  dev_skill_runs: [
+    ['runner_id', 'ALTER TABLE dev_skill_runs ADD COLUMN runner_id VARCHAR(40) NULL, ADD INDEX idx_dev_run_runner_time (runner_id, created_at)'],
   ],
   platform_developers: [
     ['subject_type', "ALTER TABLE platform_developers ADD COLUMN subject_type VARCHAR(16) NOT NULL DEFAULT 'individual'"],

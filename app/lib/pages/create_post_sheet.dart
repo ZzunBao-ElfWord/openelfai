@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../config/commerce_config.dart';
 import '../models/elf.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
@@ -32,6 +33,15 @@ class _CreatePostSheetState extends State<CreatePostSheet> {
   /// 是否同步发布到世界；关闭后只存进这只 AI 的作品。
   bool _publishToWorld = true;
 
+  /// 开发者技能要跑沙箱，提交期间禁用按钮避免重复执行。
+  bool _submitting = false;
+
+  /// 开发者技能产出先进入预览，确认后再保存或发布。
+  String? _previewText;
+  String? _previewRunId;
+  String? _previewModuleId;
+  String _previewTopic = '';
+
   static const _trackLabels = {
     'writing': '写作',
     'visual': '视觉',
@@ -58,6 +68,7 @@ class _CreatePostSheetState extends State<CreatePostSheet> {
 
   @override
   Widget build(BuildContext context) {
+    if (_previewText != null) return _buildPreview();
     final state = AppState.instance;
     // 已学会的非 auto 技能（auto 是自动运营中枢，不走手动创作）
     final installed =
@@ -109,7 +120,7 @@ class _CreatePostSheetState extends State<CreatePostSheet> {
                 const SizedBox(height: 4),
                 _topicInput(),
                 _publishToggle(),
-                _bottomBar(state, installed),
+                _bottomBar(),
               ],
             ],
           ),
@@ -364,7 +375,7 @@ class _CreatePostSheetState extends State<CreatePostSheet> {
     );
   }
 
-  Widget _bottomBar(AppState state, List<AbilityModule> installed) {
+  Widget _bottomBar() {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
       child: Row(
@@ -377,36 +388,239 @@ class _CreatePostSheetState extends State<CreatePostSheet> {
           ),
           const SizedBox(width: 8),
           BrandButton(
-            label: '让它创作',
+            label: _submitting ? '技能执行中…' : '让它创作',
             icon: Icons.auto_awesome_outlined,
             expand: false,
-            onTap: _selectedModuleId == null
-                ? null
-                : () async {
-                    final isVideo =
-                        state.module(_selectedModuleId!)?.track == 'video';
-                    final publish = _publishToWorld;
-                    final err = await state.manualPost(
-                      elfId: widget.elf.id,
-                      moduleId: _selectedModuleId!,
-                      topic: _topicCtrl.text.trim(),
-                      publishToWorld: publish,
-                    );
-                    if (!context.mounted) return;
-                    Navigator.of(context).pop();
-                    final message = err ??
-                        (publish
-                            ? '已发布，去世界看看'
-                            : isVideo
-                                ? '已生成，视频已同步到视频 Tab'
-                                : '已保存到它的作品');
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text(message)),
-                    );
-                  },
+            onTap: _selectedModuleId == null || _submitting ? null : _submit,
           ),
         ],
       ),
     );
+  }
+
+  Future<void> _submit() async {
+    final state = AppState.instance;
+    final moduleId = _selectedModuleId;
+    if (moduleId == null) return;
+    final m = state.module(moduleId);
+    final topic = _topicCtrl.text.trim();
+    setState(() => _submitting = true);
+
+    // 开发者技能：先只执行，拿到文本后进入预览，确认再决定保存或发布。
+    if (m?.executable == true && CommerceConfig.enabled) {
+      final result = await state.previewSkill(
+        elfId: widget.elf.id,
+        moduleId: moduleId,
+        topic: topic,
+      );
+      if (!mounted) return;
+      setState(() => _submitting = false);
+      final error = result['error'];
+      if (error is String) {
+        _toast(error);
+        return;
+      }
+      final text = (result['text'] as String?)?.trim();
+      if (text == null || text.isEmpty) {
+        _toast('技能没有返回可用文本，请重试');
+        return;
+      }
+      setState(() {
+        _previewText = text;
+        _previewRunId = result['runId'] as String?;
+        _previewModuleId = moduleId;
+        _previewTopic = topic;
+      });
+      return;
+    }
+
+    // 官方技能没有沙箱执行，保持原有一步产出。
+    final isVideo = m?.track == 'video';
+    final publish = _publishToWorld;
+    final err = await state.manualPost(
+      elfId: widget.elf.id,
+      moduleId: moduleId,
+      topic: topic,
+      publishToWorld: publish,
+    );
+    if (!mounted) return;
+    setState(() => _submitting = false);
+    if (err != null) {
+      _toast(err);
+      return;
+    }
+    Navigator.of(context).pop();
+    _toast(publish
+        ? '已发布，去世界看看'
+        : isVideo
+            ? '已生成，视频已同步到视频 Tab'
+            : '已保存到它的作品');
+  }
+
+  Widget _buildPreview() {
+    final state = AppState.instance;
+    final module =
+        _previewModuleId == null ? null : state.module(_previewModuleId!);
+    return Container(
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      child: SafeArea(
+        child: Padding(
+          padding:
+              EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 14, 8, 6),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '预览 · 确认后保存或发布',
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.text,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '${module?.name ?? '技能'} 已执行完成',
+                            style: TextStyle(
+                                fontSize: 10.5, color: AppColors.textMuted),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      icon:
+                          Icon(Icons.close, size: 18, color: AppColors.textMuted),
+                      onPressed: _submitting
+                          ? null
+                          : () => Navigator.of(context).pop(),
+                    ),
+                  ],
+                ),
+              ),
+              Divider(height: 1, color: AppColors.strokeSoft),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: MediaQuery.of(context).size.height * 0.38,
+                  ),
+                  child: SingleChildScrollView(
+                    child: Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: AppColors.surfaceAlt,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: AppColors.strokeSoft),
+                      ),
+                      child: SelectableText(
+                        _previewText ?? '',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          height: 1.6,
+                          color: AppColors.text,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+                child: Text(
+                  '保存只进它的作品；发布后进入世界信息流。',
+                  style: TextStyle(fontSize: 10.5, color: AppColors.textMuted),
+                ),
+              ),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(8, 4, 16, 0),
+                  child: TextButton.icon(
+                    onPressed: _submitting
+                        ? null
+                        : () => setState(() {
+                              _previewText = null;
+                              _previewRunId = null;
+                              _previewModuleId = null;
+                              _previewTopic = '';
+                            }),
+                    icon: Icon(Icons.arrow_back,
+                        size: 15, color: AppColors.textMuted),
+                    label: Text(
+                      '返回修改',
+                      style:
+                          TextStyle(fontSize: 11.5, color: AppColors.textMuted),
+                    ),
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: GhostButton(
+                        label: _submitting ? '处理中…' : '保存',
+                        onTap: _submitting ? null : () => _confirmPreview(false),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: BrandButton(
+                        label: _submitting ? '处理中…' : '发布到世界',
+                        icon: Icons.public,
+                        onTap: _submitting ? null : () => _confirmPreview(true),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _confirmPreview(bool publish) async {
+    final state = AppState.instance;
+    final moduleId = _previewModuleId;
+    final body = _previewText;
+    if (moduleId == null || body == null) return;
+    setState(() => _submitting = true);
+    final err = await state.publishPreview(
+      elfId: widget.elf.id,
+      moduleId: moduleId,
+      topic: _previewTopic,
+      body: body,
+      runId: _previewRunId,
+      publishToWorld: publish,
+    );
+    if (!mounted) return;
+    setState(() => _submitting = false);
+    if (err != null) {
+      _toast(err);
+      return;
+    }
+    Navigator.of(context).pop();
+    _toast(publish ? '已发布，去世界看看' : '已保存到它的作品');
+  }
+
+  void _toast(String message) {
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 }
