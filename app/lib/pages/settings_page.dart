@@ -2,6 +2,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../auth/auth_factory.dart';
+import '../auth/auth_repository.dart';
+import '../auth/koko_login.dart';
 import '../compliance/privacy_policy.dart';
 import '../config/release_info.dart';
 import 'account_deletion_page.dart';
@@ -44,6 +46,19 @@ class _SettingsPageState extends State<SettingsPage> {
   Future<void> _loadVersion() async {
     final version = await ReleaseInfo.installedVersion();
     if (mounted) setState(() => _version = version);
+  }
+
+  Future<void> _startKokoBinding() async {
+    final userId = AppState.instance.currentUser?.id;
+    if (userId == null) return;
+    try {
+      await KokoLogin.instance.start(userId: userId);
+    } catch (error) {
+      if (!mounted) return;
+      final message = error is AuthException ? error.message : '无法开始 KOKO 空空绑定';
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+    }
   }
 
   @override
@@ -186,6 +201,13 @@ class _SettingsPageState extends State<SettingsPage> {
                           : '反馈渠道暂未开放',
                       onTap: () => _openFeedback(context, content),
                     ),
+                    if (state.currentUser != null && KokoLogin.supported)
+                      _tile(
+                        icon: Icons.link,
+                        label: '绑定 KOKO 空空账号',
+                        subtitle: '授权后可用 KOKO 空空登录当前账号',
+                        onTap: _startKokoBinding,
+                      ),
                     if (state.currentUser != null) ...[
                       const SizedBox(height: 24),
                       _divider(),
