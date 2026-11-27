@@ -1,8 +1,12 @@
 import 'dart:async';
 
 import 'package:app_links/app_links.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../state/app_state.dart';
+import '../auth/auth_repository.dart';
+import '../auth/koko_login.dart';
+import '../auth/remote_auth_repository.dart';
 import '../payments/ios_iap_service.dart';
 import '../payments/alipay_service.dart';
 import '../config/commerce_config.dart';
@@ -39,6 +43,7 @@ class HomeShell extends StatefulWidget {
 class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   int _current = 0;
   StreamSubscription<Uri>? _linkSub;
+  StreamSubscription<Uri>? _kokoLinks;
   Timer? _autoTimer;
   bool _pushScheduled = false;
 
@@ -66,6 +71,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   void dispose() {
     PushService.instance.removeListener(_onPush);
     _linkSub?.cancel();
+    _kokoLinks?.cancel();
     _autoTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
@@ -137,11 +143,18 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   /// v1.3 站外回流：监听 https://openelfai.com/e/?id=xxx 链接（初始 + 运行中）。
   Future<void> _initAppLinks() async {
     try {
+      if (KokoLogin.supported &&
+          defaultTargetPlatform == TargetPlatform.android) {
+        _kokoLinks = KokoLogin.instance.callbacks.listen(
+          (uri) => unawaited(_handleLink(uri)),
+          onError: (_) {},
+        );
+      }
       final appLinks = AppLinks();
-      final initial = await appLinks.getInitialLink();
-      if (initial != null) unawaited(_handleLink(initial));
       _linkSub = appLinks.uriLinkStream
           .listen((uri) => unawaited(_handleLink(uri)), onError: (_) {});
+      final initial = await appLinks.getInitialLink();
+      if (mounted && initial != null) unawaited(_handleLink(initial));
     } catch (_) {
       // 插件不可用时静默，不影响主流程
     }
@@ -149,6 +162,10 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
 
   /// 回流计分以服务端结果为准：服务端判定已计过则不提示。
   Future<void> _handleLink(Uri uri) async {
+    if (KokoLogin.supported && KokoLogin.isCallback(uri)) {
+      await _handleKokoBinding(uri);
+      return;
+    }
     if (uri.host != 'openelfai.com' || !uri.path.startsWith('/e')) return;
     final id = uri.queryParameters['id'];
     if (id == null || id.isEmpty) return;
@@ -160,6 +177,31 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         backgroundColor: AppColors.violet,
       ),
     );
+  }
+
+  Future<void> _handleKokoBinding(Uri uri) async {
+    final userId = AppState.instance.currentUser?.id;
+    if (userId == null) return;
+    String message;
+    try {
+      final callback =
+          await KokoLogin.instance.takeCallback(uri, userId: userId);
+      if (callback == null || AppState.instance.currentUser?.id != userId) {
+        return;
+      }
+      await RemoteAuthRepository.instance.bindKoko(
+        callback.code,
+        callback.verifier,
+        userId,
+      );
+      message = '已绑定 KOKO 空空账号';
+    } catch (error) {
+      message = error is AuthException ? error.message : '绑定 KOKO 空空失败，请重试';
+    }
+    if (mounted && AppState.instance.currentUser?.id == userId) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+    }
   }
 
   /// 打开 UGC AI 创建流程；创建成功后切到「我」看新 AI。

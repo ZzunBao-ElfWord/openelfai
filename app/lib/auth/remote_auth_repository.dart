@@ -94,14 +94,85 @@ class RemoteAuthRepository implements AuthRepository {
       'deviceId': deviceId,
     });
 
+    return _acceptLogin(body, fallbackPhone: phone);
+  }
+
+  Future<Map<String, dynamic>> startKokoLogin(
+    String state,
+    String challenge, {
+    bool requestPhone = false,
+  }) =>
+      _post('/api/v1/auth/koko/start', {
+        'state': state,
+        'codeChallenge': challenge,
+        if (requestPhone) 'requestPhone': true,
+      });
+
+  Future<({User? user, String? onboardingToken, bool canRequestPhone})>
+      loginWithKoko(String code, String verifier) async {
+    final body = await _post('/api/v1/auth/koko/login', {
+      'code': code,
+      'codeVerifier': verifier,
+      'deviceId': await _deviceId(),
+    });
+    final token = body['onboardingToken'];
+    if (token is String && token.isNotEmpty) {
+      return (
+        user: null,
+        onboardingToken: token,
+        canRequestPhone: body['canRequestPhone'] == true
+      );
+    }
+    return (
+      user: await _acceptLogin(body),
+      onboardingToken: null,
+      canRequestPhone: false
+    );
+  }
+
+  Future<User> createKokoAccount(String token) async =>
+      _acceptLogin(await _post('/api/v1/auth/koko/create', {
+        'onboardingToken': token,
+        'deviceId': await _deviceId(),
+      }));
+
+  Future<User> linkKokoAccount(String token, String phone, String code) async =>
+      _acceptLogin(await _post(ApiConfig.loginByCodePath, {
+        'kokoOnboardingToken': token,
+        'phone': phone,
+        'code': code,
+        'deviceId': await _deviceId(),
+      }));
+
+  Future<String?> readKokoPhone(
+      String token, String code, String verifier) async {
+    final body = await _post('/api/v1/auth/koko/phone', {
+      'onboardingToken': token,
+      'code': code,
+      'codeVerifier': verifier,
+      'deviceId': await _deviceId(),
+    });
+    return body['phone'] as String?;
+  }
+
+  Future<void> bindKoko(String code, String verifier, String userId) async {
+    await authenticatedRequest('/api/v1/auth/koko/bind', body: {
+      'code': code,
+      'codeVerifier': verifier,
+      'userId': userId,
+    });
+  }
+
+  Future<User> _acceptLogin(Map<String, dynamic> body,
+      {String fallbackPhone = ''}) async {
     final accessToken = body['accessToken'];
     final refreshToken = body['refreshToken'];
     if (accessToken is! String || refreshToken is! String) {
       throw const AuthException('INVALID_RESPONSE', '登录响应异常，请稍后重试');
     }
 
-    final user =
-        _parseUser(body['user'], await currentUser, fallbackPhone: phone);
+    final user = _parseUser(body['user'], await currentUser,
+        fallbackPhone: fallbackPhone);
     await _saveSession(accessToken, refreshToken, user);
     return user;
   }

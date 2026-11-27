@@ -199,7 +199,7 @@ function buildElfSystemPrompt(body) {
 function publicUser(row) {
   return {
     id: row.id,
-    phone: row.phone,
+    phone: row.phone?.startsWith('koko_') ? '' : row.phone,
     nickname: row.nickname,
     avatarInitial: row.avatar_initial,
     createdAt: row.created_at,
@@ -569,6 +569,9 @@ async function buildApp(options = {}) {
     return { user, session };
   }
 
+  const koko = require('./koko_login').registerKokoLogin(app, {
+    db, authenticate, issueSession, readDeviceId, fail, sessionSecret: config.jwtSecret,
+  });
   require('./account_deletion').registerAccountDeletion(app, { db, authenticate });
   require('./push_routes').registerPush(app, { db, authenticate,
     settings: options.pushSettings, fetchImpl: options.pushFetch });
@@ -1154,12 +1157,15 @@ async function buildApp(options = {}) {
       const phone = readPhone(request.body);
       const code = readCode(request.body);
       const deviceId = readDeviceId(request.body);
+      const ticket = request.body?.kokoOnboardingToken;
+      if (ticket != null && !koko) throw fail(409, 'KOKO_UNAVAILABLE', 'KOKO 登录暂不可用');
+      const subject = ticket == null ? null : koko.readTicket(ticket, deviceId);
       const now = Date.now();
 
       // 应用商店与支付渠道审核专用账号：手机号在 REVIEW_LOGIN_ACCOUNTS 白名单内，
       // 输入约定好的固定验证码即可登录，不依赖短信下发。未配置则此分支不生效。
       const reviewCode = config.reviewAccounts.get(phone);
-      if (reviewCode && code === reviewCode) {
+      if (subject == null && reviewCode && code === reviewCode) {
         const user = await ensureUser(phone);
         await seedReviewAccount(user.id);
         return reply.send(await issueSession(user, deviceId, request));
@@ -1193,12 +1199,27 @@ async function buildApp(options = {}) {
         throw fail(400, 'INVALID_CODE', '验证码错误或已过期');
       }
 
+      let user;
+      if (subject != null) {
+        const [accounts] = await db.execute(
+          "SELECT * FROM users WHERE phone = ? AND status = 'active'", [phone],
+        );
+        user = accounts[0];
+        if (!user) throw fail(404, 'KOKO_EXISTING_ACCOUNT_NOT_FOUND', '该手机号没有可关联的 OpenElf 账号');
+      }
+
+      const [consumed] = await db.execute(
+        'UPDATE sms_codes SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL AND expires_at > ? AND attempts < 5',
+        [now, row.id, now],
+      );
+      if (!consumed.affectedRows) throw fail(400, 'INVALID_CODE', '验证码错误或已过期');
       await db.execute(
-        'UPDATE sms_codes SET consumed_at = ? WHERE phone = ? AND consumed_at IS NULL',
-        [now, phone],
+        'UPDATE sms_codes SET consumed_at = ? WHERE phone = ? AND id < ? AND consumed_at IS NULL',
+        [now, phone, row.id],
       );
 
-      const user = await ensureUser(phone);
+      if (subject != null) await koko.bindUser(subject, user);
+      else user = await ensureUser(phone);
       return reply.send(await issueSession(user, deviceId, request));
     },
   );

@@ -85,3 +85,25 @@ App 正式包输出：`C:\官网html\openelf\openelf-mvp.apk`。
 - `qa/archive/`：历史 QA 截图与 uiautomator dump（临时证据，不入库）
 - `qa/scripts/`：一次性调试脚本（视频探针、部署脚本等）
 - `planning/`：产品规划、GEO 关键词等运营文档
+
+## KOKO 空空登录试点
+
+在 KOKO 的应用白名单登记 `client_id=openelf`、应用名称 `Openelf` 和精确回跳地址
+`https://openelfai.com/auth/koko/callback`。移动端关联信息位于
+`web/public/.well-known/`，其中 iOS Bundle ID 为 `com.ai.openelf`，
+Android 包名为 `com.openelf.app`。部署前核对网站关联文件与试点安装包的实际签名。
+
+在 Openelf API 配置 `KOKO_CONNECTED_LOGIN_ORIGIN=https://kokokongkong.com`。
+服务端会拼接 `/koko/auth/connected/...`，KOKO 提供的联调 API 基址为 `https://kokokongkong.com/koko`。
+部署服务端并应用数据库建表后，在 iOS 和 Android 试点构建中传入
+`--dart-define=KOKO_CONNECTED_LOGIN=true`。同步部署官网回跳页与关联文件。
+在官网 CDN、代理与 KOKO 服务的回跳访问日志中排除授权参数，KOKO 和 Openelf
+API 的错误上报也应排除授权码和 verifier。
+
+首次授权后，Openelf 提供「关联已有账号」和「创建账号」两项选择。关联原账号仍需
+验证 Openelf 短信验证码，之后的快捷登录通过 KOKO 账号标识进入同一账号。
+若 KOKO 已配置手机号授权，为 Openelf 服务端设置由 KOKO 签发的独立凭证
+`KOKO_CONNECTED_LOGIN_CLIENT_SECRET`，即可在关联流程单独请求已验证手机号并预填。
+试点需验证两名用户的账号隔离、
+取消、过期、并发重复兑换及 iOS/Android 冷启动和热启动回跳。未安装 KOKO 时的
+手机号网页授权由 KOKO 提供并独立验收。

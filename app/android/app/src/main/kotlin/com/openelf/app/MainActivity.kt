@@ -4,9 +4,11 @@ import android.content.ClipData
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Bundle
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import com.alipay.sdk.app.EnvUtils
 import com.alipay.sdk.app.PayTask
@@ -17,8 +19,51 @@ class MainActivity : FlutterActivity() {
     private val paying = AtomicBoolean(false)
     private var posterSaver: PosterSaver? = null
 
+    private var pendingKokoCallback: String? = null
+    private var kokoCallbackSink: EventChannel.EventSink? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        captureKokoCallback(intent)
+        super.onCreate(savedInstanceState)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        captureKokoCallback(intent)
+        super.onNewIntent(intent)
+    }
+
+    private fun captureKokoCallback(incoming: Intent?) {
+        if (incoming == null || incoming.action != Intent.ACTION_VIEW) return
+        val uri = incoming.data ?: return
+        if (uri.scheme != "https" || uri.encodedAuthority != "openelfai.com" ||
+            uri.encodedPath != "/auth/koko/callback") return
+
+        // app_links logs VIEW intent data on Android. Deliver this callback privately.
+        incoming.data = null
+        pendingKokoCallback = uri.toString()
+        deliverKokoCallback()
+    }
+
+    private fun deliverKokoCallback() {
+        val callback = pendingKokoCallback ?: return
+        val sink = kokoCallbackSink ?: return
+        pendingKokoCallback = null
+        sink.success(callback)
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, "openelf/koko_callback")
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
+                    kokoCallbackSink = events
+                    deliverKokoCallback()
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    kokoCallbackSink = null
+                }
+            })
         posterSaver = PosterSaver(this, flutterEngine.dartExecutor.binaryMessenger)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "openelf/alipay").setMethodCallHandler { call, result ->
             if (call.method != "pay") {

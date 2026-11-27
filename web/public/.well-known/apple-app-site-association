@@ -6,6 +6,9 @@
         "appID": "ZJ3YQXTB93.com.ai.openelf",
         "components": [
           {
+            "/": "/auth/koko/callback"
+          },
+          {
             "/": "/e/*",
             "comment": "精灵分享落地页回流"
           },

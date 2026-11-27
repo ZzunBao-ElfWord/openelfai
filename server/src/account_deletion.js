@@ -72,6 +72,8 @@ async function deleteAccount(db, userId) {
     await tx.execute(
       "UPDATE users SET status = 'deleted', phone = ?, nickname = '已注销用户', avatar_initial = '注', last_login_at = NULL WHERE id = ?",
       ['deleted_' + crypto.randomBytes(6).toString('hex'), userId]);
+    try { await tx.execute('DELETE FROM koko_login_bindings WHERE user_id = ?', [userId]); }
+    catch (error) { if (error.code !== 'ER_NO_SUCH_TABLE') throw error; }
     await tx.commit();
     return { deleted: true };
   } catch (error) {
