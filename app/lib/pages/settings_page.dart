@@ -1,12 +1,14 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../auth/auth_factory.dart';
 import '../auth/auth_repository.dart';
 import '../auth/koko_login.dart';
+import '../auth/remote_auth_repository.dart';
+import '../compliance/privacy_policy.dart';
 import '../config/release_info.dart';
 import 'account_deletion_page.dart';
 import 'push_settings_page.dart';
-import 'community_safety_page.dart';
 import 'privacy_policy_page.dart';
 import 'user_agreement_page.dart';
 import '../data/world_data.dart';
@@ -32,12 +34,95 @@ class SettingsPage extends StatefulWidget {
 
 class _SettingsPageState extends State<SettingsPage> {
   final AppContentService _contentService = AppContentService.instance;
+  String _version = ReleaseInfo.version;
+
+  final _auth = RemoteAuthRepository.instance;
+  String? _kokoStatusUser;
+  bool? _kokoLinked;
+  bool _kokoStatusFailed = false;
+  int _kokoRequest = 0;
+
+  void _onAccountChanged() {
+    if (_kokoStatusUser != AppState.instance.currentUser?.id) {
+      _refreshKokoBinding();
+    }
+  }
+
+  Future<void> _refreshKokoBinding() async {
+    final userId = AppState.instance.currentUser?.id;
+    final request = ++_kokoRequest;
+    if (_kokoStatusUser != userId || _kokoStatusFailed) {
+      setState(() {
+        _kokoStatusUser = userId;
+        _kokoLinked = null;
+        _kokoStatusFailed = false;
+      });
+    }
+    if (userId == null) return;
+    try {
+      final linked = await _auth.isKokoLinked();
+      if (mounted &&
+          request == _kokoRequest &&
+          AppState.instance.currentUser?.id == userId) {
+        setState(() => _kokoLinked = linked);
+      }
+    } catch (_) {
+      if (mounted &&
+          request == _kokoRequest &&
+          AppState.instance.currentUser?.id == userId) {
+        setState(() => _kokoStatusFailed = _kokoLinked == null);
+      }
+    }
+  }
+
+  Widget _kokoBindingTile() {
+    if (_kokoLinked == true) {
+      return _tile(
+        icon: Icons.link,
+        label: '已绑定 KOKO 空空账号',
+        subtitle: '可使用 KOKO 空空登录当前账号',
+        onTap: null,
+      );
+    }
+    if (_kokoLinked == false) {
+      return _tile(
+        icon: Icons.link,
+        label: '绑定 KOKO 空空账号',
+        subtitle: '授权后可用 KOKO 空空登录当前账号',
+        onTap: _startKokoBinding,
+      );
+    }
+    return _tile(
+      icon: Icons.link,
+      label: 'KOKO 空空账号',
+      subtitle: _kokoStatusFailed ? '未能读取绑定状态，点击重试' : '正在查询绑定状态…',
+      onTap: _kokoStatusFailed ? _refreshKokoBinding : null,
+    );
+  }
 
   @override
   void initState() {
     super.initState();
+    if (KokoLogin.supported) {
+      _auth.kokoBindingChanges.addListener(_refreshKokoBinding);
+      AppState.instance.addListener(_onAccountChanged);
+      _refreshKokoBinding();
+    }
+    _loadVersion();
     // 进设置页顺手刷新一次运营配置，保证文案/政策更新尽快生效
     _contentService.refreshIfStale();
+  }
+
+  @override
+  void dispose() {
+    _auth.kokoBindingChanges.removeListener(_refreshKokoBinding);
+    AppState.instance.removeListener(_onAccountChanged);
+    super.dispose();
+  }
+
+  Future<void> _loadVersion() async {
+    final version = await ReleaseInfo.installedVersion();
+    if (mounted) setState(() => _version = version);
   }
 
   Future<void> _startKokoBinding() async {
@@ -137,8 +222,8 @@ class _SettingsPageState extends State<SettingsPage> {
                     _section('法律与政策'),
                     _tile(
                       icon: Icons.shield_outlined,
-                      label: '内容安全',
-                      subtitle: '发布内容前需阅读并同意《社区规范》',
+                      label: '内容安全与反馈',
+                      subtitle: '社区规范、举报与屏蔽',
                       onTap: () => Navigator.of(context).push(
                         MaterialPageRoute(
                             builder: (_) => const ContentSafetyPage()),
@@ -164,6 +249,13 @@ class _SettingsPageState extends State<SettingsPage> {
                     ),
                     const SizedBox(height: 18),
                     _section('其他'),
+                    if (defaultTargetPlatform == TargetPlatform.android)
+                      _tile(
+                        icon: Icons.my_location_outlined,
+                        label: '位置信息',
+                        subtitle: '用于内容安全与地域合规的定位权限',
+                        onTap: () => _openLocationPermission(context),
+                      ),
                     _tile(
                         icon: Icons.notifications_outlined,
                         label: '消息通知',
@@ -172,17 +264,10 @@ class _SettingsPageState extends State<SettingsPage> {
                             MaterialPageRoute(
                                 builder: (_) => const PushSettingsPage()))),
                     _tile(
-                        icon: Icons.shield_outlined,
-                        label: '内容安全与反馈',
-                        subtitle: '举报、屏蔽与社区规范',
-                        onTap: () => Navigator.of(context).push(
-                            MaterialPageRoute(
-                                builder: (_) => const CommunitySafetyPage()))),
-                    _tile(
                       icon: Icons.info_outline,
                       label: '关于 ${content.text('app.about.name')}',
                       subtitle:
-                          '${ReleaseInfo.label} · ${content.text('app.about.slogan')}',
+                          '$_version · ${content.text('app.about.slogan')}',
                       onTap: () => _openAbout(context, content),
                     ),
                     _tile(
@@ -194,12 +279,7 @@ class _SettingsPageState extends State<SettingsPage> {
                       onTap: () => _openFeedback(context, content),
                     ),
                     if (state.currentUser != null && KokoLogin.supported)
-                      _tile(
-                        icon: Icons.link,
-                        label: '绑定 KOKO 空空账号',
-                        subtitle: '授权后可用 KOKO 空空登录当前账号',
-                        onTap: _startKokoBinding,
-                      ),
+                      _kokoBindingTile(),
                     if (state.currentUser != null) ...[
                       const SizedBox(height: 24),
                       _divider(),
@@ -394,7 +474,7 @@ class _SettingsPageState extends State<SettingsPage> {
     required IconData icon,
     required String label,
     required String subtitle,
-    required VoidCallback onTap,
+    required VoidCallback? onTap,
   }) {
     return Material(
       color: Colors.transparent,
@@ -437,7 +517,8 @@ class _SettingsPageState extends State<SettingsPage> {
                   ],
                 ),
               ),
-              Icon(Icons.chevron_right, size: 18, color: AppColors.textFaint),
+              if (onTap != null)
+                Icon(Icons.chevron_right, size: 18, color: AppColors.textFaint),
             ],
           ),
         ),
@@ -516,12 +597,14 @@ class _SettingsPageState extends State<SettingsPage> {
     showAboutDialog(
       context: ctx,
       applicationName: content.text('app.about.name'),
-      applicationVersion: ReleaseInfo.label,
+      applicationVersion: _version,
       children: [
         const SizedBox(height: 8),
         Text(content.text('app.about.intro')),
         const SizedBox(height: 6),
         Text(content.text('app.about.copyright')),
+        const SizedBox(height: 6),
+        const Text('App 备案号：${PrivacyPolicy.appFilingNumber}'),
         const SizedBox(height: 8),
         Align(
           alignment: Alignment.centerLeft,
@@ -594,6 +677,57 @@ class _SettingsPageState extends State<SettingsPage> {
         ],
       ),
     );
+  }
+
+  /// 定位权限独立入口：先说明用途再申请，只申请授权，不读取、不上传坐标。
+  Future<void> _openLocationPermission(BuildContext ctx) async {
+    const channel = MethodChannel('openelf/permissions');
+    var granted = false;
+    try {
+      granted =
+          await channel.invokeMethod<String>('locationStatus') == 'granted';
+    } on PlatformException {
+      if (ctx.mounted) _snack(ctx, '无法读取位置权限状态');
+      return;
+    }
+    if (!ctx.mounted) return;
+    final go = await showDialog<bool>(
+      context: ctx,
+      builder: (dctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        title: Text('位置信息使用说明',
+            style: TextStyle(color: AppColors.text, fontSize: 16)),
+        content: Text(
+          granted
+              ? '位置权限已开启。OpenElf 仅在你使用内容安全相关功能时使用位置信息，'
+                  '不会用于广告推送，也不会在后台持续定位。如需关闭，可前往系统设置。'
+              : '为保障内容安全与地域合规，OpenElf 需要获取你的位置信息，'
+                  '仅用于识别违规内容所属地区，不会用于广告推送，也不会在后台持续定位。'
+                  '你可以拒绝授权，这不影响浏览、发布等其他功能。',
+          style: TextStyle(color: AppColors.textSub, fontSize: 13, height: 1.6),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dctx).pop(false),
+            child: Text('关闭', style: TextStyle(color: AppColors.textSub)),
+          ),
+          if (!granted)
+            TextButton(
+              onPressed: () => Navigator.of(dctx).pop(true),
+              child: Text('去授权', style: TextStyle(color: AppColors.cyan)),
+            ),
+        ],
+      ),
+    );
+    if (go != true || !ctx.mounted) return;
+    try {
+      final result = await channel.invokeMethod<String>('requestLocation');
+      if (!ctx.mounted) return;
+      _snack(ctx, result == 'granted' ? '位置权限已开启' : '未获得位置权限，可稍后重试');
+    } on PlatformException {
+      if (ctx.mounted) _snack(ctx, '无法申请位置权限，请稍后重试');
+    }
   }
 
   /// 反馈渠道由运营配置决定：email 展示邮箱、url 展示链接，均可一键复制。
@@ -775,48 +909,30 @@ class _PolicyPage extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppColors.bg,
-      body: SafeArea(
-        child: Column(
-          children: [
-            Row(
-              children: [
-                IconButton(
-                  onPressed: () => Navigator.of(context).pop(),
-                  icon: Icon(Icons.arrow_back_ios_new,
-                      size: 17, color: AppColors.textSub),
-                ),
-                const Expanded(child: SizedBox()),
-              ],
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 14),
-              child: Row(
-                children: [
-                  Text(title,
-                      style: TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.text)),
-                ],
-              ),
-            ),
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.all(20),
-                child: Container(
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: AppColors.strokeSoft),
-                    color: AppColors.surface,
-                  ),
-                  child: ListView(
-                    children: _paragraphs(),
+      body: AppBackground(
+        child: SafeArea(
+          bottom: false,
+          child: Column(
+            children: [
+              SubPageHeader(title: title),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+                  child: Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: AppColors.strokeSoft),
+                      color: AppColors.surface,
+                    ),
+                    child: ListView(
+                      children: _paragraphs(),
+                    ),
                   ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

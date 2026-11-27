@@ -193,6 +193,15 @@ function registerKokoLogin(app, { db, authenticate, issueSession, readDeviceId, 
     }
   }
 
+  app.get(PREFIX + '/status', options, async (request, reply) => {
+    const { user } = await authenticate(request);
+    const [rows] = await db.execute(
+      'SELECT 1 FROM koko_login_bindings WHERE user_id = ? LIMIT 1',
+      [user.id],
+    );
+    return reply.header('Cache-Control', 'no-store').send({ linked: rows.length > 0 });
+  });
+
   app.post(PREFIX + '/bind', options, async (request, reply) => {
     const { user } = await authenticate(request);
     if (request.body?.userId !== user.id) {

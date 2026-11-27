@@ -84,6 +84,7 @@ test('KOKO authorization binds only to an authenticated Openelf user and logs in
           users.set(subject, userId);
           return [{ affectedRows: 1 }];
         }
+        if (sql.startsWith('SELECT 1')) return [[...users.values()].filter(id => id === subject)];
         const id = users.get(subject);
         return [id ? [{ id, user_id: id }] : []];
       },
@@ -96,6 +97,13 @@ test('KOKO authorization binds only to an authenticated Openelf user and logs in
     payload,
     headers: authorization ? { authorization } : {},
   });
+  const status = authorization => app.inject({
+    method: 'GET', url: '/api/v1/auth/koko/status',
+    headers: authorization ? { authorization } : {},
+  });
+  assert.equal((await status()).statusCode, 401);
+  assert.deepEqual((await status('openelf-owner')).json(), { linked: false });
+
   const attempt = code => ({ code, codeVerifier: verifier, deviceId: 'device1' });
 
   const start = await post('start', { state: verifier, codeChallenge: verifier });
@@ -124,6 +132,7 @@ test('KOKO authorization binds only to an authenticated Openelf user and logs in
   assert.equal((await post('bind', link)).statusCode, 401);
   assert.equal((await post('bind', link, 'other')).json().code, 'KOKO_ACCOUNT_CHANGED');
   assert.equal((await post('bind', link, 'openelf-owner')).statusCode, 200);
+  assert.deepEqual((await status('openelf-owner')).json(), { linked: true });
   assert.equal((await post('bind', { ...attempt('conflict'), userId: 'other' }, 'other')).json().code,
     'KOKO_BINDING_CONFLICT');
 
