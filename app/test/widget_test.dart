@@ -393,6 +393,7 @@ void main() {
       final state = AppState.instance;
 
       final error = await state.submitIdentityVerification(
+        identityConsent: true,
         realName: '张三三',
         idNumber: '110105194912310021',
         frontImagePath: '/tmp/front.jpg',
@@ -407,6 +408,7 @@ void main() {
       final state = AppState.instance;
 
       final verified = await state.submitIdentityVerification(
+        identityConsent: true,
         realName: '张三三',
         idNumber: '11010519491231002X',
         frontImagePath: '/tmp/front.jpg',

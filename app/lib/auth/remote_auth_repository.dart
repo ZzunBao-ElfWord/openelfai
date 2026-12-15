@@ -134,15 +134,11 @@ class RemoteAuthRepository implements AuthRepository {
     );
   }
 
-  Future<User> createKokoAccount(String token) async =>
-      _acceptLogin(await _post('/api/v1/auth/koko/create', {
-        'onboardingToken': token,
-        'deviceId': await _deviceId(),
-      }));
-
-  Future<User> linkKokoAccount(String token, String phone, String code) async =>
+  Future<User> completeKokoOnboarding(String token, String phone, String code,
+          {required bool create}) async =>
       _acceptLogin(await _post(ApiConfig.loginByCodePath, {
         'kokoOnboardingToken': token,
+        'kokoMode': create ? 'create' : 'link',
         'phone': phone,
         'code': code,
         'deviceId': await _deviceId(),
@@ -159,12 +155,21 @@ class RemoteAuthRepository implements AuthRepository {
     return body['phone'] as String?;
   }
 
+  final _kokoBindingChanges = ValueNotifier<int>(0);
+  ValueListenable<int> get kokoBindingChanges => _kokoBindingChanges;
+
+  Future<bool> isKokoLinked() async {
+    final status = await authenticatedRequest('/api/v1/auth/koko/status');
+    return status['linked'] == true;
+  }
+
   Future<void> bindKoko(String code, String verifier, String userId) async {
     await authenticatedRequest('/api/v1/auth/koko/bind', body: {
       'code': code,
       'codeVerifier': verifier,
       'userId': userId,
     });
+    _kokoBindingChanges.value++;
   }
 
   Future<User> _acceptLogin(Map<String, dynamic> body,
@@ -494,7 +499,8 @@ class RemoteAuthRepository implements AuthRepository {
     final existing = prefs.getString(_kDeviceId);
     // 历史版本可能写入带非法字符的标识；继续沿用会被服务端判定为设备信息缺失，
     // 导致登录永远 400，这里校验不过就重新生成并覆盖。
-    if (existing != null && _deviceIdPattern.hasMatch(existing)) return existing;
+    if (existing != null && _deviceIdPattern.hasMatch(existing))
+      return existing;
 
     final random = Random.secure();
     const chars = '0123456789abcdef';

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../state/app_state.dart';
 import '../state/im_state.dart';
 import '../theme.dart';
 import 'elf_chat_page.dart';
@@ -9,8 +10,9 @@ import 'im_chat_page.dart';
 /// 这样世界页、视频页、通知、最近的跳转都落在同一套会话模型上。
 class ElfChatEntry extends StatefulWidget {
   final String elfId;
+  final bool isOfficial;
 
-  const ElfChatEntry({super.key, required this.elfId});
+  const ElfChatEntry({super.key, required this.elfId, this.isOfficial = false});
 
   @override
   State<ElfChatEntry> createState() => _ElfChatEntryState();
@@ -24,7 +26,10 @@ class _ElfChatEntryState extends State<ElfChatEntry> {
   String _title = '';
   Object? _error;
 
-  bool get _keepLegacy => widget.elfId == _workBuddyElfId;
+  bool get _keepLegacy =>
+      widget.isOfficial ||
+      widget.elfId == _workBuddyElfId ||
+      AppState.instance.elves.any((elf) => elf.id == widget.elfId && elf.isOfficial);
 
   @override
   void initState() {

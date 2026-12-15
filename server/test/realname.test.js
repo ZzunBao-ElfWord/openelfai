@@ -84,15 +84,15 @@ test('plain 模式只做二要素核验，不依赖照片', async () => {
   assert.equal(result.status, 'match');
 });
 
-function commerceFixture(realname) {
+function commerceFixture(realname, db) {
   const store = memoryStore(); store.addUser(USER);
   const service = createCommerceService({
-    store,
+    store, db,
     settings: { enabled: true, sandboxOnly: false, allowSandbox: false },
     realname,
     identityPolicy: { maxFailures: 5, lockHours: 24 },
   });
-  const body = { environment: 'Production', realName: NAME, idNumber: ID,
+  const body = { identityConsent: true, environment: 'Production', realName: NAME, idNumber: ID,
     frontImage: IMAGE, backImage: IMAGE };
   return { store, service, body };
 }
@@ -148,4 +148,35 @@ test('证件照缺失、过大或格式不对直接拒绝', async () => {
   await assert.rejects(() => service.verifyIdentity(USER,
     { ...body, frontImage: Buffer.from('not-an-image').toString('base64') }),
   { code: 'INVALID_ID_IMAGE' });
+});
+
+test('实名核验必须独立授权，拒绝时不调用上游', async () => {
+  let calls = 0;
+  const { service, body } = commerceFixture({ verify: async () => { calls++; return { status: 'match' }; } });
+  for (const consent of [undefined, false, 'true']) {
+    await assert.rejects(() => service.verifyIdentity(USER, { ...body, identityConsent: consent, portraitConsent: true }), { code: 'IDENTITY_CONSENT_REQUIRED' });
+  }
+  assert.equal(calls, 0);
+});
+
+test('人像另行授权后才留存，旧版授权不可读取，拒绝可撤回', async () => {
+  let portrait = null;
+  const db = { async execute(sql, params) {
+    if (sql.includes('INSERT INTO identity_portraits')) portrait = { mime: params[1], sha256: params[2], cipher: params[3], consent_version: params[4], created_at: params[5] };
+    if (sql.includes('DELETE FROM identity_portraits')) portrait = null;
+    if (sql.includes('SELECT mime')) return [[portrait && portrait.consent_version === params[1] ? portrait : null].filter(Boolean)];
+    return [[]];
+  } };
+  const { service, body } = commerceFixture({ verify: async () => ({ status: 'match' }) }, db);
+  await service.verifyIdentity(USER, { ...body, portraitConsent: false });
+  assert.equal(portrait, null);
+  await service.verifyIdentity(USER, { ...body, portraitConsent: true });
+  assert.ok(portrait);
+  assert.ok(await service.portraitReference(USER));
+  portrait.consent_version = '2026-11-19';
+  assert.equal(await service.portraitReference(USER), null);
+  await service.verifyIdentity(USER, { ...body, portraitConsent: true });
+  await service.verifyIdentity(USER, { ...body, portraitConsent: false });
+  assert.equal(portrait, null);
+  assert.equal(await service.portraitReference(USER), null);
 });

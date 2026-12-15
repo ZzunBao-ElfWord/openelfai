@@ -1332,6 +1332,7 @@ function createCommerceService({ db = null, store, settings, payout = null, payo
   /// 只有「权威源一致」且「照片内容与填写一致」才落库，只保留脱敏结果，证照不保存。
   async function verifyIdentity(user, body) {
     if (!settings.enabled) throw fail(503, 'PAYMENTS_DISABLED', '消费服务尚未开放');
+    if (body?.identityConsent !== true) throw fail(400, 'IDENTITY_CONSENT_REQUIRED', '请单独同意实名核验授权');
     const env = environment(body?.environment);
     const realName = typeof body?.realName === 'string' ? body.realName.trim() : '';
     const idNumber = typeof body?.idNumber === 'string' ? body.idNumber.trim().toUpperCase() : '';
@@ -1392,9 +1393,11 @@ function createCommerceService({ db = null, store, settings, payout = null, payo
       maskedIdNumber: maskIdNumber(idNumber),
       provider: realname.id || 'server_checksum',
       verifiedAt: new Date(now).toISOString(),
+      identityConsent: { version: '2026-11-24', acceptedAt: new Date(now).toISOString() },
       // 国徽面与完整证件号不落库；仅人像面加密留存，供「本人形象」生成作参考图，可随时删除。
       documents: { frontSha256: sha256(frontImage), backSha256: sha256(backImage), stored: false } };
-    try {
+    if (body?.portraitConsent !== true && db) await identityPortrait.remove(db, user.id);
+    if (body?.portraitConsent === true) try {
       const saved = await identityPortrait.save(db, user.id, frontImage, identityPortrait.CONSENT_VERSION);
       record.documents = {
         frontSha256: saved.sha256,

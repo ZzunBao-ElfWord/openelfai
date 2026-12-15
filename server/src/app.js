@@ -668,15 +668,8 @@ async function buildApp(options = {}) {
     });
   }
 
-  async function ensureUser(phone) {
+  async function insertPhoneUser(phone, store) {
     const nowIso = new Date().toISOString();
-    const [rows] = await db.execute('SELECT * FROM users WHERE phone = ?', [phone]);
-
-    if (rows.length > 0) {
-      await db.execute('UPDATE users SET last_login_at = ? WHERE id = ?', [nowIso, rows[0].id]);
-      return { ...rows[0], last_login_at: nowIso };
-    }
-
     const user = {
       id: `u_${crypto.randomUUID().replace(/-/g, '')}`,
       phone,
@@ -687,13 +680,25 @@ async function buildApp(options = {}) {
       last_login_at: nowIso,
     };
 
+    await store.execute(
+      `INSERT INTO users (id, phone, nickname, avatar_initial, status, created_at, last_login_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [user.id, phone, user.nickname, user.avatar_initial, user.status, user.created_at, nowIso],
+    );
+    return user;
+  }
+
+  async function ensureUser(phone) {
+    const nowIso = new Date().toISOString();
+    const [rows] = await db.execute('SELECT * FROM users WHERE phone = ?', [phone]);
+
+    if (rows.length > 0) {
+      await db.execute('UPDATE users SET last_login_at = ? WHERE id = ?', [nowIso, rows[0].id]);
+      return { ...rows[0], last_login_at: nowIso };
+    }
+
     try {
-      await db.execute(
-        `INSERT INTO users (id, phone, nickname, avatar_initial, status, created_at, last_login_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        [user.id, phone, user.nickname, user.avatar_initial, user.status, user.created_at, nowIso],
-      );
-      return user;
+      return await insertPhoneUser(phone, db);
     } catch (error) {
       // 并发注册同一手机号时回查已有用户。
       if (error.code === 'ER_DUP_ENTRY') {
@@ -1258,6 +1263,10 @@ async function buildApp(options = {}) {
       const ticket = request.body?.kokoOnboardingToken;
       if (ticket != null && !koko) throw fail(409, 'KOKO_UNAVAILABLE', 'KOKO 登录暂不可用');
       const subject = ticket == null ? null : koko.readTicket(ticket, deviceId);
+      const mode = request.body?.kokoMode ?? 'link';
+      if (subject != null && mode !== 'link' && mode !== 'create') {
+        throw fail(400, 'INVALID_KOKO_REQUEST', '请选择关联已有账号或创建账号');
+      }
       const now = Date.now();
 
       // 应用商店与支付渠道审核专用账号：手机号在 REVIEW_LOGIN_ACCOUNTS 白名单内，
@@ -1298,7 +1307,7 @@ async function buildApp(options = {}) {
       }
 
       let user;
-      if (subject != null) {
+      if (subject != null && mode === 'link') {
         const [accounts] = await db.execute(
           "SELECT * FROM users WHERE phone = ? AND status = 'active'", [phone],
         );
@@ -1316,8 +1325,13 @@ async function buildApp(options = {}) {
         [now, phone, row.id],
       );
 
-      if (subject != null) await koko.bindUser(subject, user);
-      else user = await ensureUser(phone);
+      if (subject == null) {
+        user = await ensureUser(phone);
+      } else if (mode === 'create') {
+        user = await koko.registerPhoneUser(subject, phone, insertPhoneUser);
+      } else {
+        await koko.bindUser(subject, user);
+      }
       return reply.send(await issueSession(user, deviceId, request));
     },
   );

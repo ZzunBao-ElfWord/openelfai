@@ -30,6 +30,8 @@ class _IdentityVerifyPageState extends State<IdentityVerifyPage> {
   Uint8List? _frontBytes;
   Uint8List? _backBytes;
   bool _authorized = false;
+  bool _portraitAuthorized = false;
+  bool _editingAuthorization = false;
   bool _submitting = false;
 
   @override
@@ -97,6 +99,8 @@ class _IdentityVerifyPageState extends State<IdentityVerifyPage> {
     }
     setState(() => _submitting = true);
     final error = await AppState.instance.submitIdentityVerification(
+      identityConsent: _authorized,
+      portraitConsent: _portraitAuthorized,
       realName: _nameCtrl.text,
       idNumber: _idCtrl.text,
       frontImagePath: _frontPath!,
@@ -160,7 +164,7 @@ class _IdentityVerifyPageState extends State<IdentityVerifyPage> {
             animation: AppState.instance,
             builder: (context, _) {
               final identity = AppState.instance.identity;
-              final verified = identity?.verified ?? false;
+              final verified = (identity?.verified ?? false) && !_editingAuthorization;
               return Column(
                 children: [
                   _header(context, verified),
@@ -268,9 +272,17 @@ class _IdentityVerifyPageState extends State<IdentityVerifyPage> {
           ),
         ),
         const SizedBox(height: 16),
-        _noteRow(Icons.badge_outlined, '身份证人像面加密留存，仅用于生成「本人形象」AI，可随时删除，不公开、不进入信息流。'),
+        _noteRow(Icons.badge_outlined, '只有另行授权后，人像面才会加密留存并用于本人形象生成；旧版合并授权需重新确认。'),
         _noteRow(Icons.lock_outline, '国徽面、完整证件号与姓名不落库，仅保留脱敏结果。'),
-        _noteRow(Icons.sync_alt, '授权记录随 AI 转赠转移，接收方需重新完成本人授权。'),
+        _noteRow(Icons.sync_alt, '本人证件照与人像生成授权不随 AI 转赠转移。'),
+        TextButton(
+          onPressed: () => setState(() {
+            _authorized = false;
+            _portraitAuthorized = false;
+            _editingAuthorization = true;
+          }),
+          child: const Text('重新核验并设置本人形象授权'),
+        ),
         const SizedBox(height: 12),
         Align(
           alignment: Alignment.centerLeft,
@@ -330,7 +342,7 @@ class _IdentityVerifyPageState extends State<IdentityVerifyPage> {
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  '上传身份证完成实名核验后，才能使用「身份证授权」这条线创建以你本人为原型的 AI。我们不提供任意照片上传。',
+                  '实名核验用于身份确认、铸造及提现等功能。本人形象生成另行授权，不勾选也可完成实名核验。',
                   style: TextStyle(
                       fontSize: 11, height: 1.6, color: AppColors.textSub),
                 ),
@@ -397,7 +409,7 @@ class _IdentityVerifyPageState extends State<IdentityVerifyPage> {
               child: Padding(
                 padding: const EdgeInsets.only(top: 8, right: 4),
                 child: Text(
-                  '我单独同意 OpenElf 采集我的身份证照片、姓名与证件号码等敏感个人信息，并委托阿里云完成 OCR 识别与公安库二要素核验；国徽面与完整证件号不落库。我单独同意 OpenElf 加密留存身份证人像面，并委托火山方舟图片模型据此生成「本人形象」AI；我可随时在实名认证页删除该照片，注销账号时同步删除。',
+                  '【实名核验授权】我单独同意 OpenElf 处理身份证照片、姓名与证件号码，并委托阿里云完成 OCR 与二要素核验。仅保留脱敏核验结果；本授权不包含人像留存及 AI 形象生成。',
                   style: TextStyle(
                       fontSize: 10.5, height: 1.55, color: AppColors.textSub),
                 ),
@@ -405,9 +417,17 @@ class _IdentityVerifyPageState extends State<IdentityVerifyPage> {
             ),
           ],
         ),
+        CheckboxListTile(
+          contentPadding: EdgeInsets.zero,
+          value: _portraitAuthorized,
+          onChanged: _submitting ? null : (v) => setState(() => _portraitAuthorized = v ?? false),
+          title: const Text('本人形象生成授权（可选）'),
+          subtitle: const Text('我另行同意 OpenElf 加密留存身份证人像面，并提供给火山方舟图片模型生成本人 AI 形象。可随时删除，注销时同步删除。不勾选不影响实名核验。'),
+          controlAffinity: ListTileControlAffinity.leading,
+        ),
         const SizedBox(height: 10),
         Text(
-          '核验由阿里云实人认证在服务端完成：先读取证件正反面信息，再与公安权威源比对；仅人像面加密留存供「本人形象」生成，其余信息只保留脱敏结果。',
+          '核验由阿里云实人认证在服务端完成：先读取证件正反面信息，再与公安权威源比对；仅在另行勾选生成授权时加密留存人像面，否则证件照片不留存。',
           style:
               TextStyle(fontSize: 10, height: 1.5, color: AppColors.textMuted),
         ),

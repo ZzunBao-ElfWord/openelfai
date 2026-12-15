@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../auth/auth_factory.dart';
 import '../auth/auth_repository.dart';
 import '../auth/koko_login.dart';
+import '../auth/remote_auth_repository.dart';
 import '../compliance/privacy_policy.dart';
 import '../config/release_info.dart';
 import 'account_deletion_page.dart';
@@ -35,12 +36,88 @@ class _SettingsPageState extends State<SettingsPage> {
   final AppContentService _contentService = AppContentService.instance;
   String _version = ReleaseInfo.version;
 
+  final _auth = RemoteAuthRepository.instance;
+  String? _kokoStatusUser;
+  bool? _kokoLinked;
+  bool _kokoStatusFailed = false;
+  int _kokoRequest = 0;
+
+  void _onAccountChanged() {
+    if (_kokoStatusUser != AppState.instance.currentUser?.id) {
+      _refreshKokoBinding();
+    }
+  }
+
+  Future<void> _refreshKokoBinding() async {
+    final userId = AppState.instance.currentUser?.id;
+    final request = ++_kokoRequest;
+    if (_kokoStatusUser != userId || _kokoStatusFailed) {
+      setState(() {
+        _kokoStatusUser = userId;
+        _kokoLinked = null;
+        _kokoStatusFailed = false;
+      });
+    }
+    if (userId == null) return;
+    try {
+      final linked = await _auth.isKokoLinked();
+      if (mounted &&
+          request == _kokoRequest &&
+          AppState.instance.currentUser?.id == userId) {
+        setState(() => _kokoLinked = linked);
+      }
+    } catch (_) {
+      if (mounted &&
+          request == _kokoRequest &&
+          AppState.instance.currentUser?.id == userId) {
+        setState(() => _kokoStatusFailed = _kokoLinked == null);
+      }
+    }
+  }
+
+  Widget _kokoBindingTile() {
+    if (_kokoLinked == true) {
+      return _tile(
+        icon: Icons.link,
+        label: '已绑定 KOKO 空空账号',
+        subtitle: '可使用 KOKO 空空登录当前账号',
+        onTap: null,
+      );
+    }
+    if (_kokoLinked == false) {
+      return _tile(
+        icon: Icons.link,
+        label: '绑定 KOKO 空空账号',
+        subtitle: '授权后可用 KOKO 空空登录当前账号',
+        onTap: _startKokoBinding,
+      );
+    }
+    return _tile(
+      icon: Icons.link,
+      label: 'KOKO 空空账号',
+      subtitle: _kokoStatusFailed ? '未能读取绑定状态，点击重试' : '正在查询绑定状态…',
+      onTap: _kokoStatusFailed ? _refreshKokoBinding : null,
+    );
+  }
+
   @override
   void initState() {
     super.initState();
+    if (KokoLogin.supported) {
+      _auth.kokoBindingChanges.addListener(_refreshKokoBinding);
+      AppState.instance.addListener(_onAccountChanged);
+      _refreshKokoBinding();
+    }
     _loadVersion();
     // 进设置页顺手刷新一次运营配置，保证文案/政策更新尽快生效
     _contentService.refreshIfStale();
+  }
+
+  @override
+  void dispose() {
+    _auth.kokoBindingChanges.removeListener(_refreshKokoBinding);
+    AppState.instance.removeListener(_onAccountChanged);
+    super.dispose();
   }
 
   Future<void> _loadVersion() async {
@@ -202,12 +279,7 @@ class _SettingsPageState extends State<SettingsPage> {
                       onTap: () => _openFeedback(context, content),
                     ),
                     if (state.currentUser != null && KokoLogin.supported)
-                      _tile(
-                        icon: Icons.link,
-                        label: '绑定 KOKO 空空账号',
-                        subtitle: '授权后可用 KOKO 空空登录当前账号',
-                        onTap: _startKokoBinding,
-                      ),
+                      _kokoBindingTile(),
                     if (state.currentUser != null) ...[
                       const SizedBox(height: 24),
                       _divider(),
@@ -402,7 +474,7 @@ class _SettingsPageState extends State<SettingsPage> {
     required IconData icon,
     required String label,
     required String subtitle,
-    required VoidCallback onTap,
+    required VoidCallback? onTap,
   }) {
     return Material(
       color: Colors.transparent,
@@ -445,7 +517,8 @@ class _SettingsPageState extends State<SettingsPage> {
                   ],
                 ),
               ),
-              Icon(Icons.chevron_right, size: 18, color: AppColors.textFaint),
+              if (onTap != null)
+                Icon(Icons.chevron_right, size: 18, color: AppColors.textFaint),
             ],
           ),
         ),

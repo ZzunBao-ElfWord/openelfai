@@ -107,29 +107,15 @@ function registerKokoLogin(app, { db, authenticate, issueSession, readDeviceId, 
     throw fail(400, 'KOKO_ONBOARDING_EXPIRED', 'KOKO 授权已失效，请重新授权');
   }
 
-  async function findOrCreateKokoUser(subject) {
+  async function registerPhoneUser(subject, phone, insertPhoneUser) {
     const existing = await findUser(subject);
-    if (existing) return existing;
+    if (existing?.phone === phone) return existing;
+    if (existing) throw fail(409, 'KOKO_BINDING_CONFLICT', 'KOKO 空空账号已绑定其他 OpenElf 账号');
 
-    const now = new Date().toISOString();
-    const user = {
-      id: 'u_' + crypto.randomUUID().replace(/-/g, ''),
-      // The legacy users table requires a unique, non-null phone value.
-      phone: 'koko_' + crypto.randomBytes(7).toString('hex'),
-      nickname: '用户' + crypto.randomBytes(2).toString('hex'),
-      avatar_initial: '用',
-      status: 'active',
-      created_at: now,
-      last_login_at: now,
-    };
     const tx = await db.getConnection();
     try {
       await tx.beginTransaction();
-      await tx.execute(
-        `INSERT INTO users (id, phone, nickname, avatar_initial, status, created_at, last_login_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        [user.id, user.phone, user.nickname, user.avatar_initial, user.status, now, now],
-      );
+      const user = await insertPhoneUser(phone, tx);
       await tx.execute('INSERT INTO koko_login_bindings (subject, user_id) VALUES (?, ?)', [subject, user.id]);
       await tx.commit();
       return user;
@@ -139,9 +125,11 @@ function registerKokoLogin(app, { db, authenticate, issueSession, readDeviceId, 
     } finally {
       tx.release();
     }
+
     const winner = await findUser(subject);
-    if (winner) return winner;
-    throw fail(409, 'KOKO_REGISTRATION_CONFLICT', '暂时无法创建 OpenElf 账号，请重新授权');
+    if (winner?.phone === phone) return winner;
+    if (winner) throw fail(409, 'KOKO_BINDING_CONFLICT', 'KOKO 空空账号已绑定其他 OpenElf 账号');
+    throw fail(409, 'KOKO_PHONE_ALREADY_REGISTERED', '该手机号已有 OpenElf 账号，请选择关联已有账号');
   }
 
   app.post(PREFIX + '/login', options, async (request, reply) => {
@@ -154,13 +142,6 @@ function registerKokoLogin(app, { db, authenticate, issueSession, readDeviceId, 
       algorithm: 'HS256', audience: 'openelf-koko-onboarding', expiresIn: '10m',
     });
     return reply.send({ onboardingToken, canRequestPhone: Boolean(clientSecret) });
-  });
-
-  app.post(PREFIX + '/create', options, async (request, reply) => {
-    const deviceId = readDeviceId(request.body);
-    const subject = readTicket(request.body?.onboardingToken, deviceId);
-    const user = await findOrCreateKokoUser(subject);
-    return reply.header('Cache-Control', 'no-store').send(await issueSession(user, deviceId, request));
   });
 
   app.post(PREFIX + '/phone', options, async (request, reply) => {
@@ -193,6 +174,15 @@ function registerKokoLogin(app, { db, authenticate, issueSession, readDeviceId, 
     }
   }
 
+  app.get(PREFIX + '/status', options, async (request, reply) => {
+    const { user } = await authenticate(request);
+    const [rows] = await db.execute(
+      'SELECT 1 FROM koko_login_bindings WHERE user_id = ? LIMIT 1',
+      [user.id],
+    );
+    return reply.header('Cache-Control', 'no-store').send({ linked: rows.length > 0 });
+  });
+
   app.post(PREFIX + '/bind', options, async (request, reply) => {
     const { user } = await authenticate(request);
     if (request.body?.userId !== user.id) {
@@ -203,7 +193,7 @@ function registerKokoLogin(app, { db, authenticate, issueSession, readDeviceId, 
     return reply.header('Cache-Control', 'no-store').send({ linked: true });
   });
 
-  return { readTicket, bindUser };
+  return { readTicket, bindUser, registerPhoneUser };
 }
 
 module.exports = { registerKokoLogin };

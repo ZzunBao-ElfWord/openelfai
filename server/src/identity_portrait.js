@@ -49,7 +49,7 @@ function decrypt(stored) {
   return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
 }
 
-const CONSENT_VERSION = '2026-11-19';
+const CONSENT_VERSION = '2026-11-24-separate';
 const CREATE_TABLE = `CREATE TABLE IF NOT EXISTS identity_portraits (
   user_id VARCHAR(40) PRIMARY KEY,
   mime VARCHAR(32) NOT NULL,
@@ -100,7 +100,7 @@ async function save(db, userId, buffer, consentVersion = CONSENT_VERSION) {
 async function load(db, userId) {
   await ensure(db);
   const [rows] = await db.execute(
-    'SELECT mime, sha256, cipher, created_at FROM identity_portraits WHERE user_id = ?', [userId],
+    'SELECT mime, sha256, cipher, created_at FROM identity_portraits WHERE user_id = ? AND consent_version = ?', [userId, CONSENT_VERSION],
   );
   const row = rows[0];
   if (!row) return null;

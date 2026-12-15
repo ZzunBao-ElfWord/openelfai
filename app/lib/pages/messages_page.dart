@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../models/im.dart';
@@ -7,6 +9,7 @@ import '../theme.dart';
 import '../widgets/im_avatar.dart';
 import 'contacts_page.dart';
 import 'im_chat_page.dart';
+import 'elf_chat_entry.dart';
 
 /// 「消息」页：会话列表 + 通讯录入口 + 发起群聊。
 class MessagesPage extends StatefulWidget {
@@ -127,16 +130,24 @@ class _MessagesPageState extends State<MessagesPage> {
   }
 
   Widget _tile(ImConversation conversation) {
+    final peer = conversation.peer;
     return InkWell(
       borderRadius: BorderRadius.circular(12),
-      onTap: () => Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => ImChatPage(
-            conversationId: conversation.id,
-            title: conversation.title,
-          ),
-        ),
-      ),
+      onTap: () {
+        final official = !conversation.isGroup &&
+            peer != null && peer.isElf && peer.isOfficial;
+        if (official && conversation.unreadCount > 0) {
+          unawaited(_im.markOfficialConversationRead(conversation.id));
+        }
+        Navigator.of(context).push(MaterialPageRoute(
+          builder: (_) => official
+              ? ElfChatEntry(elfId: peer!.id, isOfficial: true)
+              : ImChatPage(
+                  conversationId: conversation.id,
+                  title: conversation.title,
+                ),
+        ));
+      },
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 11),
         child: Row(

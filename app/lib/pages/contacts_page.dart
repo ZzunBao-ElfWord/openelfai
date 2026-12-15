@@ -5,6 +5,7 @@ import '../state/im_state.dart';
 import '../theme.dart';
 import '../widgets/im_avatar.dart';
 import 'im_chat_page.dart';
+import 'elf_chat_entry.dart';
 
 /// 通讯录：好友申请、我的 AI、官方 AI、人类好友。
 /// 首期范围只允许「自己的 AI / 官方 AI / 已通过申请的人」进入会话。
@@ -200,6 +201,12 @@ class _ContactsPageState extends State<ContactsPage> {
   }
 
   Future<void> _openChat(ImPeer peer) async {
+    if (peer.isElf && peer.isOfficial) {
+      await Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => ElfChatEntry(elfId: peer.id, isOfficial: true),
+      ));
+      return;
+    }
     try {
       final conversation = await _im.openDirect(peer.type, peer.id);
       if (!mounted) return;

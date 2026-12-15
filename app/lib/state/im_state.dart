@@ -400,6 +400,24 @@ class ImState extends ChangeNotifier {
     final list = messagesOf(conversationId);
     if (list.isEmpty) return;
     final seq = list.last.seq;
+    await _markReadThrough(conversationId, seq);
+  }
+
+  /// An official AI opens the platform chat instead of mounting ImChatPage.
+  Future<void> markOfficialConversationRead(String conversationId) async {
+    try {
+      final response = await _api.messages(conversationId, limit: 1);
+      final messages = response['messages'];
+      if (messages is! List || messages.isEmpty) return;
+      final latest = messages.last;
+      if (latest is! Map || latest['seq'] is! num) return;
+      await _markReadThrough(conversationId, (latest['seq'] as num).toInt());
+    } catch (_) {
+      // Leave unread intact when the server could not acknowledge it.
+    }
+  }
+
+  Future<void> _markReadThrough(String conversationId, int seq) async {
     try {
       await _api.markRead(conversationId, seq);
     } catch (_) {

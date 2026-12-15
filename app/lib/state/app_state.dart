@@ -1902,9 +1902,12 @@ class AppState extends ChangeNotifier {
     required String idNumber,
     required String frontImagePath,
     required String backImagePath,
+    required bool identityConsent,
+    bool portraitConsent = false,
     String? frontImageBase64,
     String? backImageBase64,
   }) async {
+    if (!identityConsent) return '请单独同意实名核验授权';
     final user = currentUser;
     if (user == null) return '请先登录';
     try {
@@ -1915,6 +1918,8 @@ class AppState extends ChangeNotifier {
                 ? CommerceConfig.androidMode
                 : 'production');
         final payload = <String, dynamic>{
+          'identityConsent': identityConsent,
+          'portraitConsent': portraitConsent,
           'realName': realName,
           'idNumber': idNumber,
           if (frontImageBase64 != null) 'frontImage': frontImageBase64,

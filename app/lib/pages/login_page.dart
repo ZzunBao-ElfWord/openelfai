@@ -86,6 +86,7 @@ class _LoginPageState extends State<LoginPage> {
   bool _openingKoko = false;
   bool _usePhone = false;
   String? _kokoOnboarding;
+  bool _createKokoAccount = false;
   bool _canRequestKokoPhone = false;
   final _remoteAuth = RemoteAuthRepository.instance;
 
@@ -192,15 +193,12 @@ class _LoginPageState extends State<LoginPage> {
       ),
     );
     if (!mounted || create == null) return;
-    if (create) {
-      await _completeLogin(await _remoteAuth.createKokoAccount(token));
-    } else {
-      setState(() {
-        _kokoOnboarding = token;
-        _canRequestKokoPhone = canRequestPhone;
-        _usePhone = true;
-      });
-    }
+    setState(() {
+      _kokoOnboarding = token;
+      _createKokoAccount = create;
+      _canRequestKokoPhone = !create && canRequestPhone;
+      _usePhone = true;
+    });
   }
 
   Future<void> _requestKokoPhone() async {
@@ -247,12 +245,13 @@ class _LoginPageState extends State<LoginPage> {
     }
     if (_sending || _countdown > 0) return;
 
+    final phone = _phoneCtrl.text.trim();
     setState(() => _sending = true);
     try {
       final captcha = await _verifyCaptcha();
-      if (captcha == null) return;
+      if (captcha == null || !mounted) return;
       await createAuth().sendCode(
-        _phoneCtrl.text.trim(),
+        phone,
         captcha: captcha,
       );
       if (!mounted) return;
@@ -278,7 +277,18 @@ class _LoginPageState extends State<LoginPage> {
     if (kIsWeb) {
       return verifyWebCaptcha();
     }
-    // Preserve desktop browsing, but never fabricate an H5 verification proof.
+    if (defaultTargetPlatform == TargetPlatform.macOS) {
+      try {
+        final raw = await const MethodChannel('openelf/macos_captcha')
+            .invokeMethod<String>('verify');
+        if (raw == null) return null;
+        return CaptchaProof.fromJson(
+            'web', Map<String, dynamic>.from(jsonDecode(raw) as Map));
+      } on PlatformException catch (error) {
+        throw AuthException(error.code, error.message ?? '图形验证失败，请重试');
+      }
+    }
+    // Other desktop platforms have no graphical verification entry yet.
     if (usesBrowserAuthFlow) {
       throw const AuthException(
           'CAPTCHA_UNAVAILABLE', '桌面端暂不支持图形验证，请通过网页或手机端登录');
@@ -353,10 +363,15 @@ class _LoginPageState extends State<LoginPage> {
       final token = _kokoOnboarding;
       final user = token == null
           ? await createAuth().loginWithCode(phone: phone, code: code)
-          : await _remoteAuth.linkKokoAccount(token, phone, code);
+          : await _remoteAuth.completeKokoOnboarding(token, phone, code,
+              create: _createKokoAccount);
       await _completeLogin(user);
     } catch (e) {
       if (!mounted) return;
+      if (e is AuthException && e.code == 'KOKO_PHONE_ALREADY_REGISTERED') {
+        _codeCtrl.clear();
+        setState(() => _createKokoAccount = false);
+      }
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('登录失败：$e')),
       );
@@ -527,9 +542,11 @@ class _LoginPageState extends State<LoginPage> {
 
                         if (showPhone) ...[
                           if (_kokoOnboarding != null)
-                            const Padding(
-                              padding: EdgeInsets.only(bottom: 12),
-                              child: Text('验证原 OpenElf 账号的手机号'),
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 12),
+                              child: Text(_createKokoAccount
+                                  ? '验证手机号并创建 OpenElf 账号'
+                                  : '验证原 OpenElf 账号的手机号'),
                             ),
                           if (_kokoOnboarding != null && _canRequestKokoPhone)
                             TextButton(
@@ -661,7 +678,9 @@ class _LoginPageState extends State<LoginPage> {
                                           )
                                         : Text(
                                             _kokoOnboarding != null
-                                                ? '验证并关联'
+                                                ? (_createKokoAccount
+                                                    ? '验证并创建'
+                                                    : '验证并关联')
                                                 : hasKoko
                                                     ? '使用手机号登录'
                                                     : '登录',
